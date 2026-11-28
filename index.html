@@ -176,7 +176,7 @@ table.src td:first-child{font-weight:600;white-space:nowrap}
       </select>
     </label>
     <label for="fuel">Fuel on board (L)
-      <input id="fuel" type="number" min="0" step="50" value="2000">
+      <input id="fuel" type="number" min="0" step="50" value="3000">
     </label>
     <label for="burn">Burn at this speed (L/h)
       <input id="burn" type="number" min="1" step="1" value="20">
@@ -488,7 +488,7 @@ const toLocalInput=ms=>new Date(ms+HKT).toISOString().slice(0,16);
 function depMs(){const v=$("#dep").value;if(!v)return T0+8*HOUR;const[a,b]=v.split("T");const[y,m,d]=a.split("-").map(Number);const[h,mi]=(b||"0:0").split(":").map(Number);return Date.UTC(y,m-1,d,h,mi)-HKT;}
 const num=(id,dflt)=>{const v=parseFloat($(id).value);return fin(v)&&v>0?v:dflt;};
 const speed=()=>num("#spd",8);
-function fuelOnBoard(){const b=boatFuelL();return BOAT.sk&&fin(b)?b:num("#fuel",2000);}
+function fuelOnBoard(){const b=boatFuelL();return BOAT.sk&&fin(b)?b:num("#fuel",3000);}
 function burnRate(){const b=boatBurn();return BOAT.sk&&fin(b)?b:num("#burn",20);}
 
 function computePlan(R,dep,spd,step,startD){
@@ -743,9 +743,9 @@ function renderBar(){
     const fromEnd=Math.min(plan.startD+th*plan.spd,plan.R.total-(plan.startD+th*plan.spd));
     let used=0;plan.hourly.forEach((x,i)=>{if(i&&x.h<=th)used+=burnRate()*(x.h-plan.hourly[i-1].h)*(1+0.08*Math.max(0,(fin(x.w.hs)?x.w.hs:1)-1));});
     b=OUTSIDE?{label:"Boat not connected · planned values and forecast at the slider position",pos:{lat:p.lat,lon:p.lon},sog:plan.spd,cog:p.course,hdg:p.course,
-        tws:w.ws,twd:w.wd,fcws:NaN,windNote:"forecast",depth:NaN,pres:w.pres,trend:w.pres-w3.pres,fuel:num("#fuel",2000)-used,burn:burnRate(),rpm:NaN,seaNote:"connects on the boat"}
+        tws:w.ws,twd:w.wd,fcws:NaN,windNote:"forecast",depth:NaN,pres:w.pres,trend:w.pres-w3.pres,fuel:num("#fuel",3000)-used,burn:burnRate(),rpm:NaN,seaNote:"connects on the boat"}
       :{label:"Simulated at slider time",pos:{lat:p.lat,lon:p.lon},sog:plan.spd*(1-0.03*Math.max(0,(w.hs||0)-1)),cog:p.course,hdg:(p.course+4)%360,
-      tws:w.ws*1.12+1.5,twd:(w.wd+8)%360,fcws:w.ws,depth:fromEnd<12?14+fromEnd*2.5:NaN,pres:w.pres-0.8,trend:w.pres-w3.pres,fuel:num("#fuel",2000)-used,burn:burnRate(),rpm:1650};}
+      tws:w.ws*1.12+1.5,twd:(w.wd+8)%360,fcws:w.ws,depth:fromEnd<12?14+fromEnd*2.5:NaN,pres:w.pres-0.8,trend:w.pres-w3.pres,fuel:num("#fuel",3000)-used,burn:burnRate(),rpm:1650};}
   if(live){const now=Date.now(),objs=Object.values(BOAT.seaai).filter(o=>now-o.seen<30000).sort((x,y)=>x.rangeM-y.rangeM);
     b.sea=BOAT.seaaiSeen?{n:objs.length,near:objs[0]?`${objs[0].name} ${f0(objs[0].rangeM)} m`:"watching · clear",alarm:BOAT.seaaiAlarm}:null;}
   else if(OUTSIDE){b.sea=null;}
