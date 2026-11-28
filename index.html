@@ -1,0 +1,909 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light}body{margin:0;font:14px system-ui}img{max-width:100%}[hidden]{display:none!important}</style></head><body><title>Passage Weather Planner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: MFD-style instrument — boat data bar on top, passage chart with time ticks and hazards on the left, tabs (legs / hazards / sources) on the right. */
+:root{
+  --sea:#E4ECF0; --land:#D9D2BD; --land-edge:#A79C7E; --paper:#F5F7F7; --ink:#14304A; --muted:#5D7183;
+  --line:#C5D2DA; --route:#B0207A; --route-soft:rgba(176,32,122,.18);
+  --good:#2E8B57; --warn:#C98A0B; --bad:#C2362B; --card:#FFFFFF; --haz:#D9640F;
+  --f-display:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;
+  --f-body:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-data:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --sea:#0D1A24; --land:#22303A; --land-edge:#3D4F5C; --paper:#09131B; --ink:#DCE7EE; --muted:#8CA1B1;
+  --line:#22384A; --route:#EA6CBD; --route-soft:rgba(234,108,189,.22);
+  --good:#4CC28A; --warn:#E6B33C; --bad:#F06A5E; --card:#101F2B; --haz:#F59A4A; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --sea:#0D1A24; --land:#22303A; --land-edge:#3D4F5C; --paper:#09131B; --ink:#DCE7EE; --muted:#8CA1B1;
+  --line:#22384A; --route:#EA6CBD; --route-soft:rgba(234,108,189,.22);
+  --good:#4CC28A; --warn:#E6B33C; --bad:#F06A5E; --card:#101F2B; --haz:#F59A4A; color-scheme:dark}
+/* Night watch: red-only palette that keeps night vision, like an MFD night mode */
+:root[data-mode="night"]{
+  --sea:#070000; --land:#1A0503; --land-edge:#3A0D08; --paper:#000000; --ink:#E0472E; --muted:#93301F;
+  --line:#2A0B06; --route:#FF5A3C; --route-soft:rgba(255,90,60,.16);
+  --good:#B8452C; --warn:#E0472E; --bad:#FF2A10; --card:#0B0201; --haz:#FF6A3C; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.45}
+.wrap{max-width:1280px;margin:0 auto;padding-inline:16px;padding-block:14px 40px;display:grid;gap:14px}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 20px}
+h1{font-family:var(--f-display);font-weight:700;font-size:clamp(26px,4.5vw,38px);line-height:1;margin:0;letter-spacing:.01em;text-wrap:balance}
+h2{font-family:var(--f-display);font-weight:600;font-size:20px;margin:0;letter-spacing:.02em}
+.eyebrow{font-family:var(--f-data);font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}
+.hdr-r{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{font-family:var(--f-data);font-size:11px;letter-spacing:.05em;text-transform:uppercase;border:1px solid var(--line);color:var(--muted);padding:4px 8px;border-radius:3px;background:var(--card);white-space:nowrap}
+.chip.live{border-color:var(--good);color:var(--good)} .chip.sim{border-color:var(--warn);color:var(--warn)}
+.btn{font:inherit;font-family:var(--f-data);font-size:12.5px;padding:8px 12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;cursor:pointer;min-height:40px}
+.btn[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn.accent{border-color:var(--route);color:var(--route)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+
+/* boat data bar */
+.bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));background:var(--card);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.bar>div{padding:8px 10px;min-width:0;box-shadow:inset -1px -1px 0 var(--line)}
+.bar .v{display:block;font-family:var(--f-data);font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar .v small{font-size:11px;font-weight:400;color:var(--muted);margin-left:3px}
+.bar .k{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-family:var(--f-data)}
+.bar .s{font-family:var(--f-data);font-size:11px;color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .s.warn{color:var(--warn)} .bar .s.bad{color:var(--bad)} .bar .s.good{color:var(--good)}
+.barnote{font-family:var(--f-data);font-size:11.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 14px}
+.barnote b{color:var(--warn);font-weight:600}
+
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px;align-items:end}
+label{display:grid;gap:4px;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-family:var(--f-data)}
+label.inline{display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:13px;min-height:40px}
+select,input{font:inherit;font-family:var(--f-body);font-size:15px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:4px;padding:8px 10px;min-width:0;width:100%;min-height:40px}
+input[type="checkbox"]{width:20px;height:20px;min-height:0;accent-color:var(--route)}
+select:focus-visible,input:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--route);outline-offset:2px}
+.seg{display:flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--card)}
+.seg button{flex:1;font:inherit;font-family:var(--f-data);font-size:13px;padding:9px 6px;border:0;background:transparent;color:var(--ink);cursor:pointer;min-height:40px}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));background:var(--card);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.summary div{padding:9px 12px;min-width:0;box-shadow:inset -1px -1px 0 var(--line)}
+label.inline{grid-column:span 2}
+@media (max-width:420px){label.inline{grid-column:auto}}
+.summary b{display:block;font-family:var(--f-data);font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
+.summary span{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-family:var(--f-data)}
+.summary b.warn{color:var(--warn)} .summary b.bad{color:var(--bad)} .summary b.good{color:var(--good)}
+.verdict{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-left:4px solid var(--good);background:var(--card);border-radius:0 4px 4px 0}
+.verdict.warn{border-color:var(--warn)} .verdict.bad{border-color:var(--bad)}
+.verdict p{margin:0;max-width:90ch} .verdict .t{font-family:var(--f-display);font-size:19px;font-weight:600}
+.verdict ul{margin:4px 0 0;padding-left:18px}
+.verdict .btn{margin-top:8px}
+.verdict a,.row .src a{color:var(--route)}
+.main{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+.chart{position:relative;border:1px solid var(--line);border-radius:4px;overflow:hidden;background:var(--sea)}
+.chart canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.chart svg{position:relative;display:block;width:100%;height:auto}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-family:var(--f-data);font-size:11px;color:var(--muted);align-items:center}
+.ramp{width:110px;height:8px;border-radius:2px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+.scrub{display:grid;gap:6px}
+.scrub input{padding:0;border:0;background:transparent;accent-color:var(--route);min-height:28px}
+.now{display:flex;flex-wrap:wrap;gap:4px 14px;font-family:var(--f-data);font-size:13px;font-variant-numeric:tabular-nums;align-items:center}
+.now strong{font-weight:600}
+.export{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;font-size:13px;color:var(--muted)}
+.panel{display:grid;gap:12px;min-width:0}
+.tl{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:10px 8px 4px;overflow-x:auto}
+.tl svg{display:block;width:100%;min-width:520px;height:auto;cursor:crosshair}
+.tabs{display:flex;border-bottom:1px solid var(--line);gap:2px;overflow-x:auto}
+.tabs button{font:inherit;font-family:var(--f-display);font-size:17px;font-weight:600;letter-spacing:.02em;padding:8px 14px;border:0;border-bottom:3px solid transparent;background:transparent;color:var(--muted);cursor:pointer;min-height:44px;white-space:nowrap}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--route)}
+.tabs .n{font-family:var(--f-data);font-size:11px;background:var(--haz);color:var(--paper);border-radius:9px;padding:1px 6px;margin-left:5px;vertical-align:2px}
+.list{max-height:560px;overflow-y:auto;border:1px solid var(--line);border-radius:4px;background:var(--card);padding-inline:8px}
+.row{display:grid;grid-template-columns:62px minmax(0,1fr);gap:4px 12px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:last-child{border-bottom:0}
+.row:hover,.row.sel{background:var(--route-soft)}
+.row .h{font-family:var(--f-data);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.row .h small{display:block;font-weight:400;color:var(--muted);font-size:11px}
+.row .d{display:flex;flex-wrap:wrap;gap:2px 14px;font-family:var(--f-data);font-size:12.5px;font-variant-numeric:tabular-nums;align-items:center;min-width:0}
+.row .d .k{color:var(--muted)}
+.row .txt{font-family:var(--f-body);font-size:13.5px;color:var(--ink);flex-basis:100%;margin:0}
+.row .src{font-family:var(--f-data);font-size:11px;color:var(--muted);flex-basis:100%}
+.pill{font-family:var(--f-data);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:10px;color:var(--paper);white-space:nowrap}
+.pill.good{background:var(--good)} .pill.warn{background:var(--warn)} .pill.bad{background:var(--bad)} .pill.info{background:var(--muted)}
+.pill.demo{background:transparent;color:var(--warn);border:1px solid var(--warn)}
+.htag{font-family:var(--f-data);font-size:11px;color:var(--haz);border:1px solid var(--haz);border-radius:3px;padding:0 5px}
+table.src{width:100%;border-collapse:collapse;font-size:13.5px}
+table.src th,table.src td{text-align:left;vertical-align:top;padding:9px 6px;border-bottom:1px solid var(--line)}
+table.src th{font-family:var(--f-data);font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:400}
+table.src td:first-child{font-weight:600;white-space:nowrap}
+.foot{font-size:13px;color:var(--muted);max-width:90ch}
+.foot b{color:var(--ink)}
+.toast{font-family:var(--f-data);font-size:12px}
+/* Helm layout: Axiom XL 16 over HDMI (1920×1080). Chart on the left, decisions on the right, bigger type and touch targets. */
+@media (min-width:1500px){
+  body{font-size:16px}
+  .wrap{max-width:1880px;grid-template-columns:minmax(0,680px) minmax(0,1fr);column-gap:20px;
+    grid-template-areas:"hdr hdr" "bar bar" "chart sum" "chart ver" "chart side" "chart ctl" "foot foot"}
+  .main>.panel:first-child .scrub{order:-1}
+  header{grid-area:hdr} .boat{grid-area:bar} .controls{grid-area:ctl} .summary{grid-area:sum} .verdict{grid-area:ver}
+  .main{display:contents} .main>.panel:first-child{grid-area:chart;align-self:start} .main>.panel:last-child{grid-area:side;align-self:start} .foot{grid-area:foot}
+  .bar .v{font-size:24px} .bar .k,.bar .s{font-size:12.5px} .barnote{font-size:13px}
+  .btn,.seg button,select,input{min-height:48px} .tabs button{min-height:52px;font-size:19px}
+  .row .d{font-size:13.5px} .row .h{font-size:14px}
+  .list{max-height:max(320px,calc(100vh - 640px))}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">Passage weather · forecast and hazards by ETA</div>
+      <h1 id="title">Hong Kong → Manila</h1>
+    </div>
+    <div class="hdr-r">
+      <span class="chip sim" id="chipBoat">Boat · simulated</span>
+      <span class="chip sim" id="chipFc">Forecast · demo</span>
+      <button type="button" class="btn" id="night" aria-pressed="false">Night</button>
+    </div>
+  </header>
+
+  <section class="boat" aria-label="Boat data">
+    <div class="bar" id="bar"></div>
+    <div class="barnote" id="barnote"></div>
+  </section>
+
+  <section class="controls" aria-label="Passage settings">
+    <label for="route">Route
+      <select id="route">
+        <option value="manila">Hong Kong → Manila</option>
+        <option value="subic" selected>Hong Kong → Subic Bay</option>
+        <option value="sanfernando">Hong Kong → San Fernando (La Union)</option>
+      </select>
+    </label>
+    <label for="dep">Departure (UTC+8)
+      <input id="dep" type="datetime-local" value="2026-12-07T08:00" step="3600">
+    </label>
+    <label for="spd">Speed (kn)
+      <input id="spd" type="number" min="3" max="30" step="0.5" value="8">
+    </label>
+    <label>Marker every
+      <div class="seg" role="group" aria-label="Marker interval">
+        <button type="button" data-int="6" aria-pressed="true">6 h</button>
+        <button type="button" data-int="12" aria-pressed="false">12 h</button>
+      </div>
+    </label>
+    <label for="model">Forecast model
+      <select id="model">
+        <option value="ecmwf_ifs025">ECMWF IFS 0.25°</option>
+        <option value="gfs_seamless">NOAA GFS</option>
+        <option value="icon_seamless">DWD ICON (about 7 days)</option>
+        <option value="best_match">Best match (blend)</option>
+      </select>
+    </label>
+    <label for="fuel">Fuel on board (L)
+      <input id="fuel" type="number" min="0" step="50" value="2000">
+    </label>
+    <label for="burn">Burn at this speed (L/h)
+      <input id="burn" type="number" min="1" step="1" value="20">
+    </label>
+    <label class="inline" for="fromBoat"><input id="fromBoat" type="checkbox" disabled> Plan from boat position, now</label>
+  </section>
+
+  <section class="summary" id="summary" aria-label="Passage summary"></section>
+  <div class="verdict" id="verdict"></div>
+
+  <div class="main">
+    <div class="panel">
+      <div class="chart" id="chart">
+        <canvas id="field" aria-hidden="true"></canvas>
+        <svg id="map" viewBox="0 0 600 681" role="img" aria-label="Chart of the route with forecast markers and hazards"></svg>
+      </div>
+      <div class="legend">
+        <span>Wind</span><canvas class="ramp" id="ramp" width="110" height="8"></canvas><span>0 · 10 · 20 · 30 · 40+ kn</span>
+        <span>▒ rain</span>
+        <span><span class="sw" style="background:var(--route)"></span>route</span>
+        <span><span class="sw" style="background:var(--bad)"></span>reef / area</span>
+        <span><span class="sw" style="background:var(--haz)"></span>drifting hazard</span>
+      </div>
+      <div class="scrub">
+        <label for="t">Scrub the passage</label>
+        <input id="t" type="range" min="0" max="80" step="1" value="0">
+        <div class="now" id="now"></div>
+      </div>
+      <div class="export">
+        <button type="button" class="btn accent" id="gpx">Save route + hazards for Axiom</button>
+        <span id="gpxMsg">GPX inside a zip. Unzip onto a microSD card, then Chart › Waypoints, Routes, Tracks › Import/Export › Import from card.</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="tl"><svg id="tl" viewBox="0 0 600 300" aria-label="Wind and wave forecast along the passage"></svg></div>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-haz" aria-selected="true" aria-controls="pane-haz">Hazards<span class="n" id="hazN">0</span></button>
+        <button type="button" role="tab" id="tab-legs" aria-selected="false" aria-controls="pane-legs">Leg by leg</button>
+        <button type="button" role="tab" id="tab-src" aria-selected="false" aria-controls="pane-src">Sources</button>
+      </div>
+      <div id="pane-haz" role="tabpanel" aria-labelledby="tab-haz"><div class="list" id="hazList"></div></div>
+      <div id="pane-legs" role="tabpanel" aria-labelledby="tab-legs" hidden><div class="list" id="legs"></div></div>
+      <div id="pane-src" role="tabpanel" aria-labelledby="tab-src" hidden><div class="list" style="padding-inline:4px;overflow-x:auto"><table class="src" id="srcTable"></table></div></div>
+    </div>
+  </div>
+
+  <p class="foot"><b>Not for navigation.</b> In this view the weather is simulated (northeast monsoon plus a tropical storm crossing Luzon). Hazards marked DEMO are invented to show how warnings appear. Reefs, the Manila anchorage robbery cluster and the payao advisory are real but static. When this page is served by a Signal K server on the boat, it reads live instrument data from the Raymarine network and your SEA.AI detections, and pulls real forecasts from Open-Meteo.</p>
+</div>
+
+<script>
+(function(){
+"use strict";
+const $=s=>document.querySelector(s);
+const HKT=8*3600e3, HOUR=3600e3;
+const T0=Date.UTC(2026,9,13,16,0); // 2026-10-14 00:00 HKT, base of the demo field
+const NM_PER_RAD=3440.065, D2R=Math.PI/180;
+const fin=Number.isFinite;
+const f0=v=>fin(v)?v.toFixed(0):"—", f1=v=>fin(v)?v.toFixed(1):"—";
+const store={get(k){try{return localStorage.getItem(k);}catch(e){return null;}},set(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
+
+/* ---------- chart projection ---------- */
+const BB={lon0:112.5,lon1:122.5,lat0:12.8,lat1:23.6};
+const K=Math.cos(18*D2R), S=600/((BB.lon1-BB.lon0)*K), H=Math.round((BB.lat1-BB.lat0)*S);
+const P=(lon,lat)=>[(lon-BB.lon0)*K*S,(BB.lat1-lat)*S];
+const NMPX=S/60; // px per nautical mile (north-south)
+const pts=a=>a.map(([lo,la])=>P(lo,la).map(v=>v.toFixed(1)).join(",")).join(" ");
+
+const LAND={
+  china:[[112.5,21.85],[113.1,22.1],[113.55,22.2],[113.6,22.5],[113.9,22.4],[114.05,22.3],[114.25,22.2],[114.4,22.4],[114.6,22.5],[115.0,22.7],[115.6,22.8],[116.5,23.0],[117.3,23.6],[118.0,24.3],[118.4,24.6],[118.6,25],[112.5,25]],
+  taiwan:[[120.1,23.0],[120.3,22.5],[120.75,21.9],[121.0,22.3],[121.5,23.2],[121.8,24.2],[121.9,25.0],[121.5,25.3],[121.0,25.0],[120.6,24.5],[120.2,23.6]],
+  luzon:[[120.6,18.5],[120.85,18.62],[121.2,18.6],[121.6,18.35],[122.2,18.5],[122.15,17.3],[122.4,16.6],[121.6,15.9],[121.6,15.0],[121.7,14.2],[122.2,14.0],[122.7,14.2],[123.0,13.9],[123.0,13.3],[122.5,13.2],[121.8,13.8],[121.2,13.6],[120.65,13.9],[120.62,14.3],[120.9,14.48],[121.0,14.65],[120.75,14.8],[120.55,14.55],[120.42,14.45],[120.1,14.8],[119.88,15.6],[119.75,16.3],[120.1,16.25],[120.35,16.6],[120.4,17.5]],
+  mindoro:[[120.3,13.5],[121.2,13.4],[121.5,12.6],[121.2,12.2],[120.8,12.5],[120.4,13.0]],
+  lantau:[[113.83,22.28],[114.0,22.3],[113.98,22.21],[113.85,22.2]],
+};
+const MARKS=[
+  {n:"Hong Kong",lo:114.17,la:22.29},{n:"Manila",lo:120.97,la:14.59},{n:"Subic Bay",lo:120.27,la:14.8},
+  {n:"San Fernando",lo:120.3,la:16.62},{n:"Cape Bolinao",lo:119.76,la:16.33},
+  {n:"Luzon Strait",lo:120.9,la:20.6,water:1},{n:"South China Sea",lo:115.0,la:17.0,water:1}
+];
+const ROUTES={
+  manila:{name:"Hong Kong → Manila",short:"HK-MANILA",wps:[[114.17,22.29,"Victoria Harbour"],[114.15,22.13,"East Lamma Channel"],[119.55,16.42,"Off Cape Bolinao"],[119.72,15.25,"Off Zambales"],[120.42,14.37,"Corregidor S channel"],[120.95,14.57,"Manila South Harbour"]]},
+  subic:{name:"Hong Kong → Subic Bay",short:"HK-SUBIC",wps:[[114.17,22.29,"Victoria Harbour"],[114.15,22.13,"East Lamma Channel"],[119.55,16.42,"Off Cape Bolinao"],[119.72,15.25,"Off Zambales"],[120.12,14.8,"Subic Bay entrance"],[120.27,14.82,"Subic Bay"]]},
+  sanfernando:{name:"Hong Kong → San Fernando (La Union)",short:"HK-SANFERNANDO",wps:[[114.17,22.29,"Victoria Harbour"],[114.15,22.13,"East Lamma Channel"],[119.6,16.75,"Off Lingayen Gulf"],[120.25,16.62,"San Fernando"]]}
+};
+
+/* ---------- hazards ---------- */
+// kind: reef | shoal | container | area | security | fad. r = radius nm. demo = invented for illustration.
+const HAZARDS=[
+  {id:"pratas",kind:"reef",name:"Pratas (Dongsha) Atoll",lon:116.8,lat:20.7,r:7,
+   src:"Charted · nautical charts",note:"Atoll about 13 nm across with a drying reef rim. Taiwan-administered with restricted waters. Pass well clear."},
+  {id:"scarborough",kind:"reef",name:"Scarborough Shoal",lon:117.76,lat:15.15,r:6,
+   src:"Charted · nautical charts",note:"Reef awash at high water. Disputed area where coast guard vessels are often present."},
+  {id:"manila-anch",kind:"security",name:"Manila anchorages · ship robbery",lon:120.92,lat:14.56,r:3,
+   src:"ReCAAP ISC half-year report 2026",note:"6 armed robbery incidents at Manila anchorages and 4 at Batangas, Jan–Jun 2026. Lock up and keep watch at anchor."},
+  {id:"payao",kind:"fad",name:"Payao (FAD) zone",lon:119.5,lat:15.9,r:30,
+   src:"Regional advisory · not a live feed",note:"Moored fish aggregating devices (payao) are common off western Luzon, often unlit. Slow down and keep a lookout at night."},
+  {id:"sbma12",kind:"buoy",name:"SBMA-12 light buoy removed",lon:120+15.57/60,lat:14+48.50/60,r:0.3,
+   src:"NAVPHIL 178/26 (NAMRIA), issued 27 Aug 2026",url:"https://www.namria.gov.ph/jdownloads/Navigational_Warning/NAVPHIL_178_2026_-_TEMPORARILY_REMOVED_LIGHTBUOY_IN_OLONGAPO_BAY.pdf",
+   note:"The starboard-hand light buoy SBMA-12 in the Cubi Shoal area of Olongapo Bay is temporarily removed. Approach the Subic anchorage on the chart, not the buoys, and check for an update before arrival."},
+  {id:"navphil188",kind:"container",name:"42 containers adrift · South Channel",lon:120+32.56/60,lat:14+10.05/60,r0:10,grow:0,u:0,v:0,
+   issued:Date.UTC(2026,8,3,2,51),
+   src:"NAVPHIL 188/26 (NAMRIA), reported 3 Sep 2026, not cancelled",url:"https://www.namria.gov.ph/jdownloads/Navigational_Warning/NAVPHIL_188_2026_-_CONTAINERS_ADRIFT_IN_LUZON_SEA.pdf",
+   note:"42 containers reported adrift near the South Channel into Manila Bay. The report is months old, so some may have sunk or drifted. Treat the area with caution, especially at night."},
+  {id:"cont",kind:"container",name:"Lost containers · 6 × 40 ft",lon:117.6,lat:18.95,r0:2,grow:0.15,u:-0.55,v:-0.55,
+   issued:Date.UTC(2026,9,13,20,0),demo:true,
+   src:"DEMO · would arrive as a NAVAREA XI / NAVTEX warning",note:"Reported by a container ship in heavy weather. Drift estimated from wind and current, so the search circle grows over time."},
+  {id:"gunnery",kind:"area",name:"Naval gunnery exercise",lon:119.25,lat:16.95,r:10,
+   from:Date.UTC(2026,9,14,22,0),to:Date.UTC(2026,9,16,10,0),demo:true,
+   src:"DEMO · would arrive as a NAVAREA XI warning",note:"Live firing, 06:00 Thu to 18:00 Fri local. Mariners requested to keep clear."},
+  {id:"shoal",kind:"shoal",name:"Uncharted shoal · 2.1 m",lon:119.83,lat:15.62,r:0.5,demo:true,
+   src:"DEMO · crowd-sourced cruiser report",note:"Single report, not on the chart. Survey data here is old (low CATZOC), so treat charted depths with caution."}
+];
+const KIND={
+  reef:{label:"Reef",alert:5,list:80,cross:2},shoal:{label:"Shoal",alert:3,list:30,cross:2},
+  container:{label:"Drifting object",alert:10,list:60,cross:1},area:{label:"Restricted area",alert:2,list:40,cross:2},
+  security:{label:"Security",alert:3,list:30,cross:1},fad:{label:"Advisory",alert:0,list:40,cross:1},
+  buoy:{label:"Aid to navigation",alert:1,list:20,cross:1}
+};
+function hazAt(z,ms){ // position, radius and active flag at time ms
+  if(z.kind==="container"){const h=Math.max(0,(ms-z.issued)/HOUR);
+    return {lon:z.lon+z.u*h/60/Math.cos(z.lat*D2R),lat:z.lat+z.v*h/60,r:z.r0+z.grow*h,active:ms>=z.issued};}
+  return {lon:z.lon,lat:z.lat,r:z.r,active:z.from==null||(ms>=z.from&&ms<=z.to)};
+}
+const nmDist=(lo1,la1,lo2,la2)=>Math.hypot((lo2-lo1)*Math.cos((la1+la2)/2*D2R)*60,(la2-la1)*60);
+
+/* ---------- geodesy ---------- */
+function dist(a,b){const[l1,p1]=a,[l2,p2]=b;const dp=(p2-p1)*D2R,dl=(l2-l1)*D2R;
+  const h=Math.sin(dp/2)**2+Math.cos(p1*D2R)*Math.cos(p2*D2R)*Math.sin(dl/2)**2;return 2*NM_PER_RAD*Math.asin(Math.sqrt(h));}
+function buildRoute(r){const c=[0];for(let i=1;i<r.wps.length;i++)c.push(c[i-1]+dist(r.wps[i-1],r.wps[i]));return {...r,cum:c,total:c[c.length-1]};}
+function posAt(R,d){d=Math.max(0,Math.min(R.total,d));let i=1;while(i<R.cum.length-1&&R.cum[i]<d)i++;
+  const f=(d-R.cum[i-1])/((R.cum[i]-R.cum[i-1])||1),a=R.wps[i-1],b=R.wps[i];
+  return {lon:a[0]+(b[0]-a[0])*f,lat:a[1]+(b[1]-a[1])*f,leg:i,course:(Math.atan2((b[0]-a[0])*Math.cos(a[1]*D2R),b[1]-a[1])/D2R+360)%360,next:b[2]};}
+function alongTrack(R,lon,lat){ // nearest point on route: distance along, cross-track nm
+  let best={d:0,xt:Infinity};
+  for(let i=1;i<R.wps.length;i++){const a=R.wps[i-1],b=R.wps[i],c=Math.cos((a[1]+b[1])/2*D2R);
+    const ax=a[0]*c*60,ay=a[1]*60,bx=b[0]*c*60,by=b[1]*60,px=lon*c*60,py=lat*60;
+    const dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy||1,f=Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/L2));
+    const xt=Math.hypot(px-(ax+f*dx),py-(ay+f*dy));
+    if(xt<best.xt)best={d:R.cum[i-1]+f*(R.cum[i]-R.cum[i-1]),xt};}
+  return best;
+}
+
+/* ---------- simulated weather field (demo) ---------- */
+function stormAt(t){ // t hours since T0
+  const lon=124.2-0.12*t, lat=15.2+0.045*t;
+  let I=Math.min(1,Math.max(0,(t+30)/40));
+  if(lon<122.1&&lon>120.2&&lat<18.6)I*=0.7;
+  if(t>110)I*=Math.max(0,1-(t-110)/40);
+  return {lon,lat,vmax:12+30*I,I};
+}
+function wxDemo(lon,lat,t){
+  const s=stormAt(t);
+  let ms=12+8*Math.exp(-(((lon-121)**2)+((lat-20.7)**2))/3.5)+2.5*Math.sin(lon*0.9+lat*0.7+t/14)+1.5*Math.sin(t*2*Math.PI/24+lon);
+  if(lat>21.8)ms*=0.75;
+  const mdir=40+12*Math.sin(t/30+lat*0.3);
+  let u=-ms*Math.sin(mdir*D2R), v=-ms*Math.cos(mdir*D2R);
+  const dx=(lon-s.lon)*Math.cos(lat*D2R), dy=lat-s.lat, r=Math.hypot(dx,dy)+1e-6, Rm=0.55;
+  const sv=s.vmax*(r<Rm? r/Rm : Math.pow(Rm/r,0.75));
+  const w=Math.exp(-((r/3.2)**2));
+  const tx=(-dy)/r-0.36*dx/r, ty=dx/r-0.36*dy/r, tn=Math.hypot(tx,ty);
+  u=u*(1-0.7*w)+sv*tx/tn*w; v=v*(1-0.7*w)+sv*ty/tn*w;
+  const ws=Math.hypot(u,v), wd=(Math.atan2(-u,-v)/D2R+360)%360;
+  const gust=ws*(1.28+0.15*w);
+  const windsea=Math.min(7.5,0.2+0.0055*ws*ws);
+  const swell=(1.0+0.25*Math.sin(t/20)+3.2*s.I*Math.exp(-r/3.5))*0.8;
+  const swp=8+4*s.I*Math.exp(-r/4);
+  const swd=(Math.atan2(dx,dy)/D2R+360)%360;
+  const hs=Math.hypot(windsea,swell);
+  const showers=Math.max(0,3.2*Math.sin(lon*2.1+lat*1.7-t/5)*Math.sin(lat*1.3+t/9)-1.2);
+  const band=Math.exp(-(((r-1.6)/0.45)**2))*Math.max(0,Math.sin(Math.atan2(dy,dx)*2+r*3-t/3))*10*s.I;
+  const rain=Math.max(0,showers+28*s.I*Math.exp(-((r/0.9)**2))+band);
+  const pres=1011-1.2*Math.sin(t*2*Math.PI/12)-22*s.I*Math.exp(-((r/1.4)**2));
+  return {ws,wd,gust,hs,swell,swp,swd,rain,pres,cur:NaN,curDir:NaN,stormNm:r*60};
+}
+
+/* ---------- live forecast (Open-Meteo) ---------- */
+const LIVE={fc:false,model:"ecmwf_ifs025",grid:null,route:{},loadedAt:0,err:"",loading:false};
+const OUTSIDE=!window.claude&&(location.protocol==="file:"||(/^https?:$/.test(location.protocol)&&!/claude|anthropic/.test(location.host)));
+const activeHazards=()=>OUTSIDE?HAZARDS.filter(z=>!z.demo):HAZARDS;
+const ATM="wind_speed_10m,wind_direction_10m,wind_gusts_10m,precipitation,pressure_msl";
+const MAR="wave_height,swell_wave_height,swell_wave_period,swell_wave_direction,ocean_current_velocity,ocean_current_direction";
+async function omFetch(base,locs,hourly,extra){
+  const out=[];
+  for(let i=0;i<locs.length;i+=60){const part=locs.slice(i,i+60);
+    let j=null,last=0;
+    for(const fd of [16,10,8,7]){
+      const url=`${base}?latitude=${part.map(p=>p[1].toFixed(2)).join(",")}&longitude=${part.map(p=>p[0].toFixed(2)).join(",")}&hourly=${hourly}&timezone=GMT&forecast_days=${fd}${extra||""}`;
+      const r=await fetch(url);last=r.status;if(r.ok){j=await r.json();break;}if(r.status!==400)break;}
+    if(!j)throw new Error(base.split("/")[2]+" "+last);
+    (Array.isArray(j)?j:[j]).forEach(x=>out.push(x));}
+  return out;
+}
+function seriesFrom(atm,mar){ // per-location arrays in our units
+  const t0=Date.parse(atm[0].hourly.time[0]+"Z"), n=atm[0].hourly.time.length;
+  const curF=u=>!u?0.54:/km/.test(u)?0.539957:/m\/s/.test(u)?1.94384:1;
+  return {t0,n,loc:atm.map((a,i)=>{const m=mar&&mar[i]&&mar[i].hourly?mar[i]:null,hh=a.hourly,mh=m?m.hourly:{};
+    const cf=curF(m&&m.hourly_units&&m.hourly_units.ocean_current_velocity);
+    const A=k=>(hh[k]||[]).map(v=>v==null?NaN:v), M=k=>(mh[k]||[]).map(v=>v==null?NaN:v);
+    const ws=A("wind_speed_10m"),wd=A("wind_direction_10m");
+    return {u:ws.map((s,k)=>-s*Math.sin(wd[k]*D2R)),v:ws.map((s,k)=>-s*Math.cos(wd[k]*D2R)),gust:A("wind_gusts_10m"),rain:A("precipitation"),pres:A("pressure_msl"),
+      hs:M("wave_height"),swell:M("swell_wave_height"),swp:M("swell_wave_period"),swd:M("swell_wave_direction"),
+      cur:M("ocean_current_velocity").map(x=>x*cf),curDir:M("ocean_current_direction")};})};
+}
+const FIELDS=["u","v","gust","rain","pres","hs","swell","swp","swd","cur","curDir"];
+function mix(parts,ser,ms){ // parts: [[locIndex,weight]] ; time-interpolated weighted blend, skips NaN
+  const k=(ms-ser.t0)/HOUR; if(!(k>=0&&k<=ser.n-1))return null;
+  const k0=Math.floor(k),k1=Math.min(ser.n-1,k0+1),fk=k-k0,o={};
+  for(const f of FIELDS){let s=0,w=0;
+    for(const[i,wt]of parts){const a=ser.loc[i][f];if(!a)continue;const v=a[k0]*(1-fk)+a[k1]*fk;if(fin(v)&&wt>0){s+=v*wt;w+=wt;}}
+    o[f]=w>0?s/w:NaN;}
+  return o;
+}
+function finish(o){
+  if(!o)return {ws:NaN,wd:NaN,gust:NaN,hs:NaN,swell:NaN,swp:NaN,swd:NaN,rain:NaN,pres:NaN,cur:NaN,curDir:NaN,stormNm:Infinity,out:true};
+  const ws=Math.hypot(o.u,o.v),wd=(Math.atan2(-o.u,-o.v)/D2R+360)%360;
+  return {ws,wd,gust:o.gust,hs:o.hs,swell:o.swell,swp:o.swp,swd:o.swd,rain:o.rain,pres:o.pres,cur:o.cur,curDir:o.curDir,stormNm:Infinity};
+}
+const GRID={lon0:113,lat0:13,nx:10,ny:11}; // 1° grid for the chart field
+function gridWx(lon,lat,ms){const g=LIVE.grid;if(!g)return finish(null);
+  const x=Math.max(0,Math.min(GRID.nx-1.001,lon-GRID.lon0)),y=Math.max(0,Math.min(GRID.ny-1.001,lat-GRID.lat0));
+  const i=Math.floor(x),j=Math.floor(y),fx=x-i,fy=y-j,id=(a,b)=>b*GRID.nx+a;
+  return finish(mix([[id(i,j),(1-fx)*(1-fy)],[id(i+1,j),fx*(1-fy)],[id(i,j+1),(1-fx)*fy],[id(i+1,j+1),fx*fy]],g,ms));}
+function routeWx(key,d,ms){const rs=LIVE.route[key];if(!rs)return null;
+  const step=rs.step,i=Math.max(0,Math.min(rs.ser.loc.length-2,Math.floor(d/step))),f=Math.max(0,Math.min(1,d/step-i));
+  return finish(mix([[i,1-f],[i+1,f]],rs.ser,ms));}
+async function loadForecast(){
+  LIVE.err="";LIVE.loading=true;setChips();
+  try{
+    const g=[];for(let j=0;j<GRID.ny;j++)for(let i=0;i<GRID.nx;i++)g.push([GRID.lon0+i,GRID.lat0+j]);
+    const mdl=`&models=${LIVE.model}&wind_speed_unit=kn`;
+    const [ga,gm]=await Promise.all([omFetch("https://api.open-meteo.com/v1/forecast",g,ATM,mdl),omFetch("https://marine-api.open-meteo.com/v1/marine",g,MAR,"").catch(()=>null)]);
+    LIVE.grid=seriesFrom(ga,gm);
+    LIVE.route={};
+    for(const key in ROUTES){const R=buildRoute(ROUTES[key]),step=12,locs=[];
+      for(let d=0;d<=R.total+step;d+=step){const p=posAt(R,d);locs.push([p.lon,p.lat]);}
+      const [ra,rm]=await Promise.all([omFetch("https://api.open-meteo.com/v1/forecast",locs,ATM,mdl),omFetch("https://marine-api.open-meteo.com/v1/marine",locs,MAR,"").catch(()=>null)]);
+      LIVE.route[key]={step,ser:seriesFrom(ra,rm)};}
+    LIVE.fc=true;LIVE.loadedAt=Date.now();
+  }catch(e){LIVE.err=String(e.message||e);}
+  LIVE.loading=false;setChips();render();
+}
+
+/* ---------- unified weather access ---------- */
+function wxAt(lon,lat,ms,routeKeyD){
+  if(LIVE.fc){if(routeKeyD){const w=routeWx(routeKeyD[0],routeKeyD[1],ms);if(w)return w;}return gridWx(lon,lat,ms);}
+  if(OUTSIDE)return finish(null);
+  return wxDemo(lon,lat,(ms-T0)/HOUR);
+}
+const douglas=h=>!fin(h)?[NaN,"—"]:h<0.1?[0,"Calm"]:h<0.5?[1,"Smooth"]:h<1.25?[2,"Slight"]:h<2.5?[3,"Moderate"]:h<4?[4,"Rough"]:h<6?[5,"Very rough"]:h<9?[6,"High"]:[7,"Very high"];
+const BFT=[1,4,7,11,17,22,28,34,41,48,56,64];
+const beaufort=k=>{if(!fin(k))return "—";const i=BFT.findIndex(x=>k<x);return i<0?12:i;};
+const card=d=>fin(d)?["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"][Math.round(d/22.5)%16]:"—";
+function level(w){ if(w.ws>=28||w.gust>=38||w.hs>=3.5||w.stormNm<90)return 2; if(w.ws>=20||w.gust>=28||w.hs>=2.2||w.rain>=8)return 1; return 0;}
+const LV=["good","warn","bad"], LVT=["Go","Caution","Hold"];
+
+/* ---------- boat data (Signal K) ---------- */
+const BOAT={seaai:{},seaaiAlarm:null,seaaiLog:[],seaaiSeen:false,sk:false,pos:null,sog:NaN,cog:NaN,hdg:NaN,tws:NaN,twd:NaN,twa:NaN,depth:NaN,pres:NaN,presHist:[],water:NaN,tanks:{},rate:{},rpm:{},last:0};
+function skValue(path,val){
+  const kn=1.943844, deg=180/Math.PI;
+  const sm=path.match(/^sensors\.seaai\.target\.(.+)$/);
+  if(sm){BOAT.seaaiSeen=true;if(val==null)delete BOAT.seaai[sm[1]];else BOAT.seaai[sm[1]]={...val,seen:Date.now()};BOAT.last=Date.now();return;}
+  if(path==="notifications.seaai.closeObject"){BOAT.seaaiSeen=true;BOAT.seaaiAlarm=val&&val.state==="alarm"?val.message:null;return;}
+  if(path==="navigation.position"&&val&&fin(val.latitude))BOAT.pos={lat:val.latitude,lon:val.longitude};
+  else if(path==="navigation.speedOverGround")BOAT.sog=val*kn;
+  else if(path==="navigation.courseOverGroundTrue")BOAT.cog=(val*deg+360)%360;
+  else if(path==="navigation.headingTrue")BOAT.hdg=(val*deg+360)%360;
+  else if(path==="navigation.headingMagnetic"&&!fin(BOAT.hdg))BOAT.hdg=(val*deg+360)%360;
+  else if(path==="environment.wind.speedTrue")BOAT.tws=val*kn;
+  else if(path==="environment.wind.directionTrue")BOAT.twd=(val*deg+360)%360;
+  else if(path==="environment.wind.angleTrueWater")BOAT.twa=val*deg;
+  else if(path==="environment.depth.belowTransducer"||path==="environment.depth.belowSurface")BOAT.depth=val;
+  else if(path==="environment.outside.pressure"){BOAT.pres=val/100;const now=Date.now(),h=BOAT.presHist;
+    if(!h.length||now-h[h.length-1].t>60e3)h.push({t:now,p:BOAT.pres});while(h.length&&now-h[0].t>4*HOUR)h.shift();}
+  else if(path==="environment.water.temperature")BOAT.water=val-273.15;
+  else{let m=path.match(/^tanks\.fuel\.([^.]+)\.(currentLevel|capacity|currentVolume)$/);
+    if(m){(BOAT.tanks[m[1]]=BOAT.tanks[m[1]]||{})[m[2]]=val;}
+    else if((m=path.match(/^propulsion\.([^.]+)\.fuel\.rate$/)))BOAT.rate[m[1]]=val*3.6e6;
+    else if((m=path.match(/^propulsion\.([^.]+)\.revolutions$/)))BOAT.rpm[m[1]]=val*60;}
+  BOAT.last=Date.now();
+}
+function boatFuelL(){let s=0,n=0;for(const k in BOAT.tanks){const t=BOAT.tanks[k];
+  const v=fin(t.currentVolume)?t.currentVolume*1000:(fin(t.currentLevel)&&fin(t.capacity)?t.currentLevel*t.capacity*1000:NaN);if(fin(v)){s+=v;n++;}}return n?s:NaN;}
+function boatBurn(){let s=0,n=0;for(const k in BOAT.rate){if(fin(BOAT.rate[k])){s+=BOAT.rate[k];n++;}}return n&&s>0.5?s:NaN;}
+function pollSightings(){
+  fetch("/plugins/signalk-seaai-bridge/detections",{cache:"no-store"}).then(r=>r.ok?r.json():null)
+    .then(j=>{if(Array.isArray(j)){const changed=j.length!==BOAT.seaaiLog.length;BOAT.seaaiLog=j;BOAT.seaaiSeen=true;if(changed&&plan){hazRows();drawDynamic();srcTable();}}}).catch(()=>{});
+}
+setInterval(()=>{if(BOAT.sk)pollSightings();},60e3);
+async function connectSignalK(){
+  try{const r=await fetch("/signalk",{cache:"no-store"});if(!r.ok)return;const j=await r.json();if(!j||!j.endpoints)return;}catch(e){return;}
+  const open=()=>{const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/signalk/v1/stream?subscribe=self");
+    ws.onopen=()=>{BOAT.sk=true;setChips();$("#fromBoat").disabled=false;pollSightings();};
+    ws.onmessage=e=>{let m;try{m=JSON.parse(e.data);}catch(x){return;}
+      (m.updates||[]).forEach(u=>(u.values||[]).forEach(v=>skValue(v.path,v.value)));scheduleBar();};
+    ws.onclose=()=>{BOAT.sk=false;setChips();setTimeout(open,5000);};};
+  open();
+}
+
+/* ---------- state ---------- */
+let routeKey="subic", interval=6, sel=-1, plan=null, tab=store.get("pw.tab")||"haz";
+const fmt=(ms,withDay=true)=>{const d=new Date(ms+HKT);const D=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][d.getUTCDay()];
+  const hh=String(d.getUTCHours()).padStart(2,"0")+":"+String(d.getUTCMinutes()).padStart(2,"0");return withDay?`${D} ${d.getUTCDate()} ${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getUTCMonth()]} ${hh}`:hh;};
+const isNight=ms=>{const h=new Date(ms+HKT).getUTCHours();return h>=18||h<6;};
+const toLocalInput=ms=>new Date(ms+HKT).toISOString().slice(0,16);
+function depMs(){const v=$("#dep").value;if(!v)return T0+8*HOUR;const[a,b]=v.split("T");const[y,m,d]=a.split("-").map(Number);const[h,mi]=(b||"0:0").split(":").map(Number);return Date.UTC(y,m-1,d,h,mi)-HKT;}
+const num=(id,dflt)=>{const v=parseFloat($(id).value);return fin(v)&&v>0?v:dflt;};
+const speed=()=>num("#spd",8);
+function fuelOnBoard(){const b=boatFuelL();return BOAT.sk&&fin(b)?b:num("#fuel",2000);}
+function burnRate(){const b=boatBurn();return BOAT.sk&&fin(b)?b:num("#burn",20);}
+
+function computePlan(R,dep,spd,step,startD){
+  startD=startD||0;const dur=Math.max(0.01,(R.total-startD)/spd),out=[];
+  const at=h=>{const d=startD+h*spd,p=posAt(R,d),ms=dep+h*HOUR,w=wxAt(p.lon,p.lat,ms,[R.key,d]);return {h,ms,d,p,w,lv:level(w)};};
+  for(let h=0;h<dur;h+=step)out.push(at(h));
+  out.push({...at(dur),arrive:1});
+  const hourly=[];for(let h=0;h<=dur+0.001;h+=1)hourly.push(at(Math.min(h,dur)));
+  if(hourly[hourly.length-1].h<dur-0.01)hourly.push(at(dur));
+  return {R,dep,spd,dur,startD,marks:out,hourly};
+}
+function scorePlan(pl){return pl.hourly.reduce((a,x)=>a+(x.lv===2?10:x.lv)+(fin(x.w.ws)?x.w.ws/40:5),0);}
+function fuelPlan(pl){ // litres needed, with head-sea penalty
+  const burn=burnRate();let need=0;
+  pl.hourly.forEach((x,i)=>{if(i===0)return;const dh=x.h-pl.hourly[i-1].h,w=x.w;
+    const head=fin(w.ws)?w.ws*Math.cos((w.wd-x.p.course)*D2R):0;
+    const fac=1+0.08*Math.max(0,(fin(w.hs)?w.hs:1)-1)+0.006*Math.max(0,head-10);
+    need+=burn*fac*dh;});
+  const have=fuelOnBoard();return {need,have,reserve:need*0.2,left:have-need,ok:have-need>=need*0.2};
+}
+function hazardScan(pl){
+  const res=[];
+  for(const z of activeHazards()){const kd=KIND[z.kind];let best={e:Infinity,h:0},bestAny={e:Infinity,h:0};
+    for(let h=0;h<=pl.dur+1e-6;h+=0.25){const hh=Math.min(h,pl.dur),p=posAt(pl.R,pl.startD+hh*pl.spd),ms=pl.dep+hh*HOUR,a=hazAt(z,ms);
+      const e=nmDist(p.lon,p.lat,a.lon,a.lat)-a.r;
+      if(e<bestAny.e)bestAny={e,h:hh,a,p};if(a.active&&e<best.e)best={e,h:hh,a,p};}
+    if(bestAny.e>kd.list)continue;
+    let sev="info",when=best;
+    if(!fin(best.e)){when=bestAny;sev="info";}
+    else if(best.e<=0)sev=kd.cross===2?"bad":"warn";
+    else if(best.e<=kd.alert)sev="warn";
+    res.push({z,kd,sev,inactive:!fin(best.e),e:Math.max(0,when.e),h:when.h,ms:pl.dep+when.h*HOUR,a:when.a});}
+  const rank={bad:0,warn:1,info:2};
+  return res.sort((x,y)=>rank[x.sev]-rank[y.sev]||x.h-y.h);
+}
+
+/* ---------- map ---------- */
+const NS="http://www.w3.org/2000/svg";
+const STYLE_KEYS={fill:1,stroke:1,opacity:1,"stroke-opacity":1,"fill-opacity":1};
+const el=(tag,at,parent)=>{const e=document.createElementNS(NS,tag);
+  for(const k in at){const v=at[k];if(STYLE_KEYS[k]&&typeof v==="string"&&v.includes("var("))e.style.setProperty(k,v);else e.setAttribute(k,v);}
+  if(parent)parent.appendChild(e);return e;};
+const txt=(parent,at,s)=>{const t=el("text",at,parent);t.textContent=s;return t;};
+function drawMap(){
+  const svg=$("#map");svg.setAttribute("viewBox",`0 0 600 ${H}`);svg.innerHTML="";
+  const defs=el("defs",{},svg),pat=el("pattern",{id:"hatch",width:"5",height:"5",patternUnits:"userSpaceOnUse",patternTransform:"rotate(45)"},defs);
+  el("line",{x1:0,y1:0,x2:0,y2:5,stroke:"var(--bad)","stroke-width":"1.2"},pat);
+  const g=el("g",{stroke:"var(--line)","stroke-width":"0.6",fill:"none"},svg);
+  for(let lo=113;lo<=122;lo++){const[x]=P(lo,0);el("line",{x1:x,x2:x,y1:0,y2:H,"stroke-dasharray":lo%2?"2 4":""},g);}
+  for(let la=13;la<=23;la++){const[,y]=P(0,la);el("line",{x1:0,x2:600,y1:y,y2:y,"stroke-dasharray":la%2?"2 4":""},g);}
+  const lab=el("g",{fill:"var(--muted)","font-family":"var(--f-data)","font-size":"9"},svg);
+  for(let lo=114;lo<=122;lo+=2){const[x]=P(lo,0);txt(lab,{x:x+2,y:H-4},lo+"°E");}
+  for(let la=14;la<=22;la+=2){const[,y]=P(0,la);txt(lab,{x:3,y:y-2},la+"°N");}
+  for(const k in LAND)el("polygon",{points:pts(LAND[k]),fill:"var(--land)",stroke:"var(--land-edge)","stroke-width":"0.8"},svg);
+  const ml=el("g",{"font-family":"var(--f-body)","font-size":"10.5"},svg);
+  MARKS.forEach(m=>{const[x,y]=P(m.lo,m.la);
+    if(m.water){txt(ml,{x,y,fill:"var(--muted)","font-style":"italic","text-anchor":"middle","letter-spacing":"1.5","font-size":"11"},m.n.toUpperCase());return;}
+    el("circle",{cx:x,cy:y,r:2,fill:"var(--ink)"},ml);txt(ml,{x:x+6,y:y+4,fill:"var(--ink)"},m.n);});
+  svg.appendChild(el("g",{id:"haz"}));svg.appendChild(el("g",{id:"dyn"}));
+}
+function drawHazards(ms){
+  const g=$("#haz");g.innerHTML="";
+  const hz=new Map((plan.hazards||[]).map(x=>[x.z.id,x]));
+  activeHazards().forEach(z=>{const a=hazAt(z,ms),[x,y]=P(a.lon,a.lat),r=Math.max(3,a.r*NMPX),info=hz.get(z.id);
+    const grp=el("g",{style:"cursor:pointer",tabindex:"0",role:"button","aria-label":z.name,opacity:a.active?"1":"0.35"},g);
+    if(z.kind==="reef"){el("circle",{cx:x,cy:y,r,fill:"url(#hatch)",stroke:"var(--bad)","stroke-width":"1.2"},grp);
+      el("path",{d:`M${x-3},${y} h6 M${x},${y-3} v6`,stroke:"var(--bad)","stroke-width":"1.6"},grp);}
+    else if(z.kind==="shoal"){el("path",{d:`M${x-4},${y} h8 M${x},${y-4} v8`,stroke:"var(--bad)","stroke-width":"1.8"},grp);
+      el("circle",{cx:x,cy:y,r:6,fill:"none",stroke:"var(--bad)","stroke-width":"1","stroke-dasharray":"2 2"},grp);}
+    else if(z.kind==="area"){el("circle",{cx:x,cy:y,r,fill:"url(#hatch)",stroke:"var(--bad)","stroke-width":"1.2","stroke-dasharray":"5 3"},grp);}
+    else if(z.kind==="buoy"){el("circle",{cx:x,cy:y,r:5,fill:"none",stroke:"var(--bad)","stroke-width":"1.4"},grp);
+      el("path",{d:`M${x-5},${y+5} L${x+5},${y-5}`,stroke:"var(--bad)","stroke-width":"1.4"},grp);}
+    else if(z.kind==="fad"){el("circle",{cx:x,cy:y,r,fill:"none",stroke:"var(--haz)","stroke-width":"1","stroke-dasharray":"1 4"},grp);}
+    else if(z.kind==="security"){el("circle",{cx:x,cy:y,r:7,fill:"var(--card)",stroke:"var(--bad)","stroke-width":"1.4"},grp);
+      txt(grp,{x,y:y+3.5,"text-anchor":"middle",fill:"var(--bad)","font-family":"var(--f-data)","font-size":"10","font-weight":"600"},"!");}
+    else if(z.kind==="container"){const[x0,y0]=P(z.lon,z.lat);
+      el("line",{x1:x0,y1:y0,x2:x,y2:y,stroke:"var(--haz)","stroke-width":"1","stroke-dasharray":"3 3"},grp);
+      el("circle",{cx:x,cy:y,r,fill:"var(--route-soft)",stroke:"var(--haz)","stroke-width":"1.4","stroke-dasharray":"4 3"},grp);
+      el("rect",{x:x-4,y:y-3,width:8,height:6,fill:"var(--haz)"},grp);}
+    const lx=z.kind==="fad"?x:z.kind==="security"?x-10:x+r+4,ly=z.kind==="fad"?y-r-3:z.kind==="security"?y+12:y+3;
+    txt(grp,{x:lx,y:ly,fill:z.kind==="fad"||z.kind==="container"?"var(--haz)":"var(--bad)","font-family":"var(--f-data)","font-size":"9.5","font-weight":"600","text-anchor":z.kind==="fad"?"middle":z.kind==="security"?"end":"start"},(z.demo?"DEMO · ":"")+(z.kind==="security"?"Anchorage robbery":z.name.split(" · ")[0]));
+    const go=()=>{if(info){$("#t").value=Math.round(info.h);showTab("haz");onScrub();const r=document.querySelector(`[data-haz="${z.id}"]`);if(r)r.scrollIntoView({block:"nearest"});}};
+    grp.addEventListener("click",go);grp.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go();}});
+  });
+}
+function arrow(g,x,y,dirFrom,kn,color){
+  if(!fin(dirFrom)||!fin(kn))return;
+  const len=8+Math.min(kn,45)*0.55, a=(dirFrom+180)*D2R, dx=Math.sin(a)*len, dy=-Math.cos(a)*len;
+  const x1=x-dx/2,y1=y-dy/2,x2=x+dx/2,y2=y+dy/2, ha=0.5, hl=5, b=Math.atan2(y2-y1,x2-x1);
+  el("line",{x1,y1,x2,y2,stroke:color,"stroke-width":"1.6","stroke-linecap":"round"},g);
+  el("path",{d:`M${x2},${y2} L${x2-hl*Math.cos(b-ha)},${y2-hl*Math.sin(b-ha)} M${x2},${y2} L${x2-hl*Math.cos(b+ha)},${y2-hl*Math.sin(b+ha)}`,stroke:color,"stroke-width":"1.6","stroke-linecap":"round",fill:"none"},g);
+}
+function drawDynamic(){
+  const dyn=$("#dyn");dyn.innerHTML="";const pl=plan, th=+$("#t").value, tms=pl.dep+th*HOUR;
+  drawHazards(tms);
+  if(!LIVE.fc){const s=stormAt((tms-T0)/HOUR),trk=[];
+    for(let k=-24;k<=48;k+=6){const q=stormAt((tms-T0)/HOUR+k);trk.push([q.lon,q.lat]);}
+    el("polyline",{points:pts(trk),fill:"none",stroke:"var(--bad)","stroke-width":"1.2","stroke-dasharray":"4 4",opacity:"0.8"},dyn);
+    const[sx,sy]=P(s.lon,s.lat);
+    if(s.I>0.15&&sx>-30&&sx<630&&sy>-30&&sy<H+30){const sg=el("g",{transform:`translate(${sx},${sy})`},dyn);
+      el("path",{d:"M0,-9 C8,-9 9,-2 6,0 M0,9 C-8,9 -9,2 -6,0",stroke:"var(--bad)","stroke-width":"2.2",fill:"none"},sg);
+      el("circle",{r:4,fill:"var(--bad)"},sg);
+      txt(sg,{x:12,y:-8,fill:"var(--bad)","font-family":"var(--f-data)","font-size":"10","font-weight":"600"},(s.vmax>=34?"TS ":"TD ")+Math.round(s.vmax)+" kn · DEMO");}}
+  el("polyline",{points:pts(pl.R.wps),fill:"none",stroke:"var(--route)","stroke-width":"2.4","stroke-linejoin":"round"},dyn);
+  pl.marks.forEach((m,i)=>{
+    const[x,y]=P(m.p.lon,m.p.lat), c=m.p.course*D2R, nx=Math.cos(c)*9, ny=Math.sin(c)*9;
+    el("line",{x1:x-nx,y1:y-ny,x2:x+nx,y2:y+ny,stroke:"var(--route)","stroke-width":"1.6"},dyn);
+    const gg=el("g",{style:"cursor:pointer",tabindex:"0",role:"button","aria-label":`${fmt(m.ms)} ${LVT[m.lv]}`},dyn);
+    el("circle",{cx:x,cy:y,r:i===sel?7.5:5.5,fill:fin(m.w.ws)?`var(--${LV[m.lv]})`:"var(--muted)",stroke:"var(--paper)","stroke-width":"1.6"},gg);
+    arrow(gg,x+nx*2.6,y+ny*2.6,m.w.wd,m.w.ws,"var(--ink)");
+    if(interval===12||i%2===0||m.arrive)txt(dyn,{x:x-nx*1.4,y:y-ny*1.4+3,fill:"var(--ink)","font-family":"var(--f-data)","font-size":"9.5","text-anchor":nx>0?"end":"start"},m.arrive?"ETA "+fmt(m.ms,false):"+"+Math.round(m.h)+"h");
+    gg.addEventListener("click",()=>select(i));
+    gg.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();select(i);}});
+  });
+  const bp=posAt(pl.R,pl.startD+th*pl.spd),[bx,by]=P(bp.lon,bp.lat);
+  const bg=el("g",{transform:`translate(${bx},${by}) rotate(${bp.course})`},dyn);
+  el("path",{d:"M0,-10 L5,6 L0,3 L-5,6 Z",fill:"var(--route)",stroke:"var(--paper)","stroke-width":"1.2"},bg);
+  if(BOAT.seaaiLog.length){const sg=el("g",{"aria-label":"SEA.AI sightings"},dyn);
+    BOAT.seaaiLog.slice(-200).forEach(x=>{if(!fin(x.latitude))return;const[sx,sy]=P(x.longitude,x.latitude);
+      el("path",{d:`M${sx-3},${sy-3} L${sx+3},${sy+3} M${sx+3},${sy-3} L${sx-3},${sy+3}`,stroke:"var(--haz)","stroke-width":"1.6"},sg);});}
+  if(BOAT.sk&&BOAT.pos){const[ox,oy]=P(BOAT.pos.lon,BOAT.pos.lat);const og=el("g",{transform:`translate(${ox},${oy}) rotate(${fin(BOAT.hdg)?BOAT.hdg:0})`},dyn);
+    el("path",{d:"M0,-12 L6,8 L0,4 L-6,8 Z",fill:"var(--ink)",stroke:"var(--paper)","stroke-width":"1.4"},og);
+    txt(dyn,{x:ox+10,y:oy-8,fill:"var(--ink)","font-family":"var(--f-data)","font-size":"10","font-weight":"600"},"OWN SHIP");}
+}
+
+/* ---------- canvas field ---------- */
+function ramp(k,mode){
+  const stops=mode==="night"?[[0,[20,0,0]],[15,[60,5,0]],[25,[110,15,5]],[35,[160,25,10]],[45,[200,30,10]]]
+    :mode==="dark"?[[0,[30,70,110]],[10,[40,110,140]],[18,[60,150,120]],[25,[200,170,60]],[33,[220,100,60]],[45,[200,50,90]]]
+    :[[0,[170,205,230]],[10,[120,190,210]],[18,[140,205,150]],[25,[240,205,100]],[33,[240,130,80]],[45,[200,50,90]]];
+  let i=1;while(i<stops.length-1&&stops[i][0]<k)i++;const[a,ca]=stops[i-1],[b,cb]=stops[i];const f=Math.max(0,Math.min(1,(k-a)/(b-a)));
+  return ca.map((v,j)=>Math.round(v+(cb[j]-v)*f));
+}
+const themeMode=()=>document.documentElement.dataset.mode==="night"?"night":getComputedStyle(document.documentElement).colorScheme.includes("dark")?"dark":"light";
+function drawField(){
+  const cv=$("#field"),box=$("#chart").getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
+  const W=Math.max(1,Math.round(box.width*dpr)),Hh=Math.max(1,Math.round(box.height*dpr));
+  if(cv.width!==W||cv.height!==Hh){cv.width=W;cv.height=Hh;}
+  const ctx=cv.getContext("2d"),mode=themeMode(),ms=plan.dep+(+$("#t").value)*HOUR;
+  const n=50,m=Math.round(n*H/600),cw=W/n,ch=Hh/m;
+  ctx.clearRect(0,0,W,Hh);
+  for(let j=0;j<m;j++)for(let i=0;i<n;i++){
+    const lon=BB.lon0+(i+0.5)/n*(BB.lon1-BB.lon0), lat=BB.lat1-(j+0.5)/m*(BB.lat1-BB.lat0);
+    const w=wxAt(lon,lat,ms);if(!fin(w.ws))continue;const c=ramp(w.ws,mode);
+    ctx.fillStyle=`rgba(${c[0]},${c[1]},${c[2]},${mode==="light"?0.6:0.55})`;ctx.fillRect(i*cw,j*ch,cw+1,ch+1);
+    if(w.rain>1.5){ctx.fillStyle=mode==="light"?`rgba(30,60,140,${Math.min(0.45,w.rain/30)})`:mode==="night"?`rgba(255,80,40,${Math.min(0.4,w.rain/30)})`:`rgba(160,200,255,${Math.min(0.55,w.rain/30)})`;
+      const dots=Math.min(6,Math.ceil(w.rain/5));for(let q=0;q<dots;q++)ctx.fillRect(i*cw+((q*37)%10)/10*cw,j*ch+((q*53)%10)/10*ch,1.6*dpr,1.6*dpr);}
+  }
+  const rc=$("#ramp").getContext("2d");for(let x=0;x<110;x++){rc.fillStyle=`rgb(${ramp(x/110*45,mode)})`;rc.fillRect(x,0,1,8);}
+}
+
+/* ---------- timeline ---------- */
+function drawTimeline(){
+  const svg=$("#tl");svg.innerHTML="";const pl=plan,hr=pl.hourly,cw=(svg.parentElement.clientWidth||600)-16,VW=Math.max(600,Math.min(1400,Math.round(cw*300/280))),L=40,Rr=VW-15,top1=18,h1=100,top2=150,h2=90,band=262;
+  svg.setAttribute("viewBox",`0 0 ${VW} 300`);
+  const X=h=>L+(h/pl.dur)*(Rr-L);
+  const mx=a=>{const f=a.filter(fin);return f.length?Math.max(...f):0;};
+  const maxW=Math.max(30,Math.ceil(mx(hr.map(x=>x.w.gust))/10)*10), maxH=Math.max(3,Math.ceil(mx(hr.map(x=>x.w.hs))));
+  const Y1=v=>top1+h1-(v/maxW)*h1, Y2=v=>top2+h2-(v/maxH)*h2;
+  const ax=el("g",{"font-family":"var(--f-data)","font-size":"10",fill:"var(--muted)"},svg);
+  for(let v=0;v<=maxW;v+=10){el("line",{x1:L,x2:Rr,y1:Y1(v),y2:Y1(v),stroke:"var(--line)","stroke-width":"0.7"},svg);txt(ax,{x:L-5,y:Y1(v)+3,"text-anchor":"end"},v);}
+  for(let v=0;v<=maxH;v+=1){el("line",{x1:L,x2:Rr,y1:Y2(v),y2:Y2(v),stroke:"var(--line)","stroke-width":"0.7"},svg);txt(ax,{x:L-5,y:Y2(v)+3,"text-anchor":"end"},v);}
+  txt(ax,{x:L,y:11,fill:"var(--ink)","font-weight":"600"},"WIND kn  — sustained   ┄ gusts");
+  txt(ax,{x:L,y:top2-7,fill:"var(--ink)","font-weight":"600"},"WAVES m  — significant height   ┄ swell");
+  el("line",{x1:L,x2:Rr,y1:Y1(28),y2:Y1(28),stroke:"var(--bad)","stroke-width":"0.8","stroke-dasharray":"2 3"},svg);
+  if(3.5<=maxH)el("line",{x1:L,x2:Rr,y1:Y2(3.5),y2:Y2(3.5),stroke:"var(--bad)","stroke-width":"0.8","stroke-dasharray":"2 3"},svg);
+  const line=(f,Y)=>hr.filter(x=>fin(f(x))).map(x=>`${X(x.h).toFixed(1)},${Y(f(x)).toFixed(1)}`).join(" ");
+  const hsPts=line(x=>x.w.hs,Y2);
+  if(hsPts){const fx=hr.filter(x=>fin(x.w.hs));el("polygon",{points:`${X(fx[0].h)},${Y2(0)} ${hsPts} ${X(fx[fx.length-1].h)},${Y2(0)}`,fill:"var(--route-soft)"},svg);}
+  el("polyline",{points:hsPts,fill:"none",stroke:"var(--route)","stroke-width":"1.8"},svg);
+  el("polyline",{points:line(x=>x.w.swell,Y2),fill:"none",stroke:"var(--route)","stroke-width":"1.1","stroke-dasharray":"3 3"},svg);
+  el("polyline",{points:line(x=>x.w.gust,Y1),fill:"none",stroke:"var(--ink)","stroke-width":"1","stroke-dasharray":"3 3",opacity:".7"},svg);
+  el("polyline",{points:line(x=>x.w.ws,Y1),fill:"none",stroke:"var(--ink)","stroke-width":"1.8"},svg);
+  hr.forEach((x,i)=>{if(i===hr.length-1)return;el("rect",{x:X(x.h),y:band,width:Math.max(0.5,X(hr[i+1].h)-X(x.h)+0.3),height:8,fill:fin(x.w.ws)?`var(--${LV[x.lv]})`:"var(--line)"},svg);});
+  (plan.hazards||[]).filter(z=>z.sev!=="info").forEach(z=>{const x=X(z.h);
+    el("path",{d:`M${x},${band-2} l-5,-8 h10 z`,fill:z.sev==="bad"?"var(--bad)":"var(--haz)"},svg);});
+  const firstTick=Math.ceil((pl.dep+HKT)/(12*HOUR))*12*HOUR-HKT;
+  for(let ms=firstTick;ms<=pl.dep+pl.dur*HOUR;ms+=12*HOUR){const x=X((ms-pl.dep)/HOUR);
+    el("line",{x1:x,x2:x,y1:top1,y2:band,stroke:"var(--line)","stroke-width":"0.6"},svg);
+    txt(ax,{x,y:band+22,"text-anchor":"middle"},fmt(ms).replace(/ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/,""));}
+  const sx=X(+$("#t").value);el("line",{x1:sx,x2:sx,y1:top1-4,y2:band+10,stroke:"var(--route)","stroke-width":"1.5"},svg);
+  svg.onclick=e=>{const r=svg.getBoundingClientRect(),vx=(e.clientX-r.left)/r.width*VW;$("#t").value=Math.round(Math.max(0,Math.min(pl.dur,(vx-L)/(Rr-L)*pl.dur)));onScrub();};
+}
+
+/* ---------- lists ---------- */
+const sevLabel={bad:"Avoid",warn:"Caution",info:"Note"}, sevPill={bad:"bad",warn:"warn",info:"info"};
+function hazRows(){
+  const list=$("#hazList");list.innerHTML="";const hz=plan.hazards;
+  $("#hazN").textContent=hz.filter(z=>z.sev!=="info").length;
+  if(!hz.length){list.innerHTML=`<p class="row" style="display:block;cursor:default">No hazards within range of this route.</p>`;return;}
+  hz.forEach(x=>{const row=document.createElement("div");row.className="row";row.dataset.haz=x.z.id;
+    const close=x.e<=0?"Route passes through it":`Closest ${f1(x.e)} nm`;
+    row.innerHTML=`<div class="h">${x.h<0.01?"Start":"+"+Math.round(x.h)+"h"}<small>${fmt(x.ms).replace(/ (Oct|Nov|Sep)/,"")}</small></div>
+      <div class="d"><span class="pill ${sevPill[x.sev]}">${sevLabel[x.sev]}</span>${x.z.demo?'<span class="pill demo">Demo</span>':""}
+      <strong>${x.z.name}</strong><span class="k">${x.kd.label}</span>
+      <span>${close}${x.inactive?" · not active when you pass":""}</span>
+      <p class="txt">${x.z.note}</p><span class="src">Source: ${x.z.url?`<a href="${x.z.url}" target="_blank" rel="noopener" style="color:inherit">${x.z.src}</a>`:x.z.src}</span></div>`;
+    row.addEventListener("click",()=>{$("#t").value=Math.round(x.h);onScrub();});list.appendChild(row);});
+  const head=document.createElement("div");head.className="row";head.style.cursor="default";
+  head.innerHTML=`<div class="h">SEA.AI</div><div class="d"><strong>Seen by your SEA.AI</strong><span class="k">${BOAT.seaaiLog.length?BOAT.seaaiLog.length+" sightings, last 72 h":BOAT.sk?"none logged yet":"appears here once the SEA.AI bridge is running on the boat"}</span></div>`;
+  list.appendChild(head);
+  BOAT.seaaiLog.slice(-20).reverse().forEach(x=>{const ms=Date.parse(x.time),row=document.createElement("div");row.className="row";row.style.cursor="default";
+    const at=fin(x.latitude)?alongTrack(plan.R,x.longitude,x.latitude):null;
+    row.innerHTML=`<div class="h">${fmt(ms,false)}<small>${fmt(ms).replace(/ (Oct|Nov|Sep|Dec|Jan)/,"").slice(0,6)}</small></div>
+      <div class="d"><span class="htag">${xesc(x.name||"OBJECT")}</span><span>${fin(x.latitude)?x.latitude.toFixed(4)+"°N "+x.longitude.toFixed(4)+"°E":"no position"}</span>
+      ${at?`<span class="k">${f1(at.xt)} nm from this route</span>`:""}<span class="k">seen at ${f0(x.rangeM)} m</span></div>`;
+    list.appendChild(row);});
+}
+function legRow(m,i){
+  const w=m.w,[dg,dgn]=douglas(w.hs),row=document.createElement("div");row.className="row"+(i===sel?" sel":"");row.dataset.i=i;
+  const half=interval/2,tags=plan.hazards.filter(z=>z.sev!=="info"&&z.h>=m.h-half&&z.h<m.h+half).map(z=>`<span class="htag">${z.z.name.split(" · ")[0]}</span>`).join("");
+  row.innerHTML=`<div class="h">${m.arrive?"ETA":"+"+Math.round(m.h)+"h"}<small>${fmt(m.ms).replace(/ (Oct|Nov|Sep)/,"")}</small></div>
+  <div class="d"><span class="pill ${fin(w.ws)?LV[m.lv]:"info"}">${fin(w.ws)?LVT[m.lv]:"No data"}</span>${tags}
+  <span><span class="k">Wind</span> ${card(w.wd)} ${f0(w.ws)} kn <span class="k">g</span>${f0(w.gust)} · F${beaufort(w.ws)}</span>
+  <span><span class="k">Waves</span> ${f1(w.hs)} m · ${dgn}${fin(dg)?" ("+dg+")":""}</span>
+  <span><span class="k">Swell</span> ${f1(w.swell)} m ${f0(w.swp)} s ${card(w.swd)}</span>
+  <span><span class="k">Rain</span> ${!fin(w.rain)?"—":w.rain<0.2?"none":w.rain.toFixed(1)+" mm/h"}</span>
+  <span><span class="k">Pres</span> ${f0(w.pres)} hPa</span>
+  ${fin(w.cur)?`<span><span class="k">Current</span> ${w.cur.toFixed(1)} kn → ${card(w.curDir)}</span>`:""}
+  <span class="k">${m.p.lat.toFixed(2)}°N ${m.p.lon.toFixed(2)}°E · ${Math.round(m.d)} nm from start</span></div>`;
+  row.addEventListener("click",()=>select(i));return row;
+}
+function srcTable(){
+  const st=(on,partial)=>on?'<span class="pill good">Live</span>':partial?`<span class="pill info">${partial}</span>`:'<span class="pill demo">Simulated</span>';
+  const rows=[
+    ["Boat instruments","Raymarine SeaTalkNG / NMEA 2000 via a Signal K server: GPS, heading, wind, depth, barometer, engines, fuel tanks",st(BOAT.sk)],
+    ["Wind, gusts, rain, pressure","ECMWF IFS (open data, CC-BY 4.0), NOAA GFS, DWD ICON, through Open-Meteo. Switch model to compare.",st(LIVE.fc)],
+    ["Waves, swell, currents","ECMWF WAM, NOAA WaveWatch III, DWD wave, Copernicus Marine, through Open-Meteo Marine",st(LIVE.fc)],
+    ["Tropical cyclones","JTWC, JMA (RSMC Tokyo), Hong Kong Observatory, PAGASA advisories and forecast cones",st(false,"Next")],
+    ["Navigational warnings","NAVAREA XI (Japan Coast Guard), China MSA and Hong Kong NAVTEX, NAMRIA Notices to Mariners (PH)",st(false,"Next")],
+    ["Lost containers","Coastal-state warnings. Ships must report lost containers under SOLAS since 1 Jan 2026.",st(false,"Next")],
+    ["Reefs and shoals","Chart data incl. survey quality (CATZOC), Allen Coral Atlas, IHO crowdsourced bathymetry, cruiser reports",st(false,"Static list")],
+    ["Piracy and security","ReCAAP ISC (Asia), IMB Piracy Reporting Centre",st(false,"Static list")],
+    ["On-water detection","Your SEA.AI (thermal + daylight AI camera) through the SEA.AI bridge plugin; radar MARPA and AIS from the Axiom",st(BOAT.seaaiSeen,BOAT.sk?"Installed · bridge off":"Installed")],
+    ["Local news","Coast guard, port authority and regional news feeds, filtered to route sections",st(false,"Next")]];
+  $("#srcTable").innerHTML=`<thead><tr><th>Layer</th><th>Providers</th><th>Status</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("")}</tbody>`;
+}
+function showTab(k){tab=k;store.set("pw.tab",k);
+  [["haz","pane-haz"],["legs","pane-legs"],["src","pane-src"]].forEach(([n,p])=>{$("#tab-"+n).setAttribute("aria-selected",n===k);$("#"+p).hidden=n!==k;});}
+
+/* ---------- boat bar ---------- */
+let barQueued=false;function scheduleBar(){if(barQueued)return;barQueued=true;setTimeout(()=>{barQueued=false;renderBar();if(BOAT.sk&&BOAT.pos)drawDynamic();},1000);}
+function renderBar(){
+  const th=+$("#t").value, live=BOAT.sk;
+  let b;
+  if(live){const ms=Date.now(),pos=BOAT.pos,fc=pos?wxAt(pos.lon,pos.lat,ms):null,h=BOAT.presHist;
+    const tr=h.length>1&&h[h.length-1].t-h[0].t>2*HOUR?(h[h.length-1].p-h[0].p)/((h[h.length-1].t-h[0].t)/(3*HOUR)):NaN;
+    let twd=BOAT.twd;if(!fin(twd)&&fin(BOAT.twa)&&fin(BOAT.hdg))twd=(BOAT.hdg+BOAT.twa+360)%360;
+    const rpm=Object.values(BOAT.rpm).filter(fin);
+    b={label:"Live · Signal K",pos,sog:BOAT.sog,cog:BOAT.cog,hdg:BOAT.hdg,tws:BOAT.tws,twd,fcws:fc?fc.ws:NaN,depth:BOAT.depth,pres:BOAT.pres,trend:tr,fuel:fuelOnBoard(),burn:burnRate(),rpm:rpm.length?rpm.reduce((a,c)=>a+c,0)/rpm.length:NaN};
+  }else{const p=posAt(plan.R,plan.startD+th*plan.spd),ms=plan.dep+th*HOUR,w=wxAt(p.lon,p.lat,ms),w3=wxAt(p.lon,p.lat,ms-3*HOUR);
+    const fromEnd=Math.min(plan.startD+th*plan.spd,plan.R.total-(plan.startD+th*plan.spd));
+    let used=0;plan.hourly.forEach((x,i)=>{if(i&&x.h<=th)used+=burnRate()*(x.h-plan.hourly[i-1].h)*(1+0.08*Math.max(0,(fin(x.w.hs)?x.w.hs:1)-1));});
+    b=OUTSIDE?{label:"Boat not connected · planned values and forecast at the slider position",pos:{lat:p.lat,lon:p.lon},sog:plan.spd,cog:p.course,hdg:p.course,
+        tws:w.ws,twd:w.wd,fcws:NaN,windNote:"forecast",depth:NaN,pres:w.pres,trend:w.pres-w3.pres,fuel:num("#fuel",2000)-used,burn:burnRate(),rpm:NaN,seaNote:"connects on the boat"}
+      :{label:"Simulated at slider time",pos:{lat:p.lat,lon:p.lon},sog:plan.spd*(1-0.03*Math.max(0,(w.hs||0)-1)),cog:p.course,hdg:(p.course+4)%360,
+      tws:w.ws*1.12+1.5,twd:(w.wd+8)%360,fcws:w.ws,depth:fromEnd<12?14+fromEnd*2.5:NaN,pres:w.pres-0.8,trend:w.pres-w3.pres,fuel:num("#fuel",2000)-used,burn:burnRate(),rpm:1650};}
+  if(live){const now=Date.now(),objs=Object.values(BOAT.seaai).filter(o=>now-o.seen<30000).sort((x,y)=>x.rangeM-y.rangeM);
+    b.sea=BOAT.seaaiSeen?{n:objs.length,near:objs[0]?`${objs[0].name} ${f0(objs[0].rangeM)} m`:"watching · clear",alarm:BOAT.seaaiAlarm}:null;}
+  else if(OUTSIDE){b.sea=null;}
+  else{const cz=(plan.hazards||[]).find(x=>x.z.id==="cont"),crs=posAt(plan.R,plan.startD+th*plan.spd).course;
+    b.sea=cz&&Math.abs(th-cz.h)<=1?{n:1,near:"CONTAINER 380 m",alarm:`SEA.AI: CONTAINER 380 m, bearing ${f0((crs+12)%360)}°T (simulated)`}
+      :th%9===4?{n:1,near:"BUOY 650 m",alarm:null}:{n:0,near:"watching · clear",alarm:null};}
+  const latS=b.pos?`${Math.abs(b.pos.lat).toFixed(3)}°${b.pos.lat>=0?"N":"S"}`:"—",lonS=b.pos?`${Math.abs(b.pos.lon).toFixed(3)}°${b.pos.lon>=0?"E":"W"}`:"—";
+  const tr=b.trend,trCls=fin(tr)&&tr<=-3?"bad":fin(tr)&&tr<=-1.5?"warn":"";
+  const dW=b.tws-b.fcws,dCls=fin(dW)&&(Math.abs(dW)>=5||Math.abs(dW)>0.25*Math.max(8,b.fcws))?"warn":"good";
+  const cells=[
+    ["Position",`<span class="v" style="font-size:15px">${latS}</span>`,lonS,""],
+    ["SOG",`<span class="v">${f1(b.sog)}<small>kn</small></span>`,`COG ${f0(b.cog)}°T`,""],
+    ["Heading",`<span class="v">${f0(b.hdg)}<small>°T</small></span>`,fin(b.rpm)?`${f0(b.rpm)} rpm`:"rpm —",""],
+    ["True wind",`<span class="v">${f0(b.tws)}<small>kn ${card(b.twd)}</small></span>`,b.windNote||`fcst ${f0(b.fcws)} kn${fin(dW)?` · ${dW>=0?"+":""}${f0(dW)}`:""}`,fin(dW)?dCls:""],
+    ["Depth",`<span class="v">${fin(b.depth)?b.depth.toFixed(1):"—"}<small>m</small></span>`,fin(b.depth)?"below transducer":(OUTSIDE&&!BOAT.sk?"from the boat":"no bottom / no data"),""],
+    ["Barometer",`<span class="v">${f0(b.pres)}<small>hPa</small></span>`,fin(tr)?(tr>=0?"+":"")+tr.toFixed(1)+" hPa / 3 h":"trend building",trCls],
+    ["Fuel",`<span class="v">${f0(b.fuel)}<small>L</small></span>`,`burn ${f0(b.burn)} L/h`,""],
+    ["SEA.AI",`<span class="v">${b.sea?b.sea.n:"—"}<small>${b.sea?(b.sea.n===1?"object":"objects"):""}</small></span>`,b.sea?xesc(b.sea.near):(b.seaNote||"bridge not connected"),b.sea&&b.sea.alarm?"bad":""]];
+  $("#bar").innerHTML=cells.map(c=>`<div><span class="k">${c[0]}</span>${c[1]}<span class="s ${c[3]}">${c[2]}</span></div>`).join("");
+  const notes=[`<span>${b.label}</span>`];
+  if(fin(dW)&&dCls==="warn")notes.push(`<span><b>Wind ${dW>0?"stronger":"lighter"} than forecast by ${f0(Math.abs(dW))} kn.</b> ${dW>0?"Treat the forecast ahead as optimistic.":""}</span>`);
+  if(b.sea&&b.sea.alarm)notes.push(`<span><b style="color:var(--bad)">${xesc(b.sea.alarm)}</b></span>`);
+  if(trCls==="bad")notes.push(`<span><b>Pressure falling fast.</b> Check tropical advisories.</span>`);
+  if(live&&BOAT.pos){const at=alongTrack(plan.R,BOAT.pos.lon,BOAT.pos.lat);if(at.xt>5)notes.push(`<span><b>${f0(at.xt)} nm off the planned route.</b></span>`);}
+  $("#barnote").innerHTML=notes.join("");
+}
+function setChips(){
+  const cb=$("#chipBoat"),cf=$("#chipFc");
+  cb.className="chip "+(BOAT.sk?"live":"sim");cb.textContent=BOAT.sk?"Boat · Signal K live":OUTSIDE?"Boat · not connected":"Boat · simulated";
+  cf.className="chip "+(LIVE.fc?"live":"sim");
+  cf.textContent=LIVE.fc?`Forecast · ${$("#model").selectedOptions[0].text.split(" ")[0]} · ${fmt(LIVE.loadedAt,false)}`:LIVE.loading?"Forecast · loading":LIVE.err?(OUTSIDE?"Forecast · unavailable":"Forecast · offline (demo)"):"Forecast · demo";
+  if(LIVE.err)cf.title=LIVE.err;
+}
+
+/* ---------- render ---------- */
+function render(){
+  const R=buildRoute({...ROUTES[routeKey],key:routeKey});$("#title").textContent=R.name;
+  const fromBoat=$("#fromBoat").checked&&BOAT.sk&&BOAT.pos;
+  let dep=depMs(),startD=0;
+  if(fromBoat){startD=alongTrack(R,BOAT.pos.lon,BOAT.pos.lat).d;dep=Math.ceil(Date.now()/600e3)*600e3;}
+  $("#dep").disabled=!!fromBoat;
+  plan=computePlan(R,dep,speed(),interval,startD);
+  plan.hazards=hazardScan(plan);
+  const t=$("#t");t.max=Math.ceil(plan.dur);if(+t.value>plan.dur)t.value=Math.floor(plan.dur);
+  const fz=fuelPlan(plan);
+  const pick=(f)=>plan.hourly.reduce((a,b)=>fin(f(b))&&(!a||f(b)>f(a))?b:a,null);
+  const worst=pick(x=>x.w.gust),worstH=pick(x=>x.w.hs);
+  const maxLv=Math.max(...plan.hourly.map(x=>x.lv)), hold=plan.hourly.filter(x=>x.lv===2).length;
+  const nodata=plan.hourly.filter(x=>!fin(x.w.ws)).length;
+  const hzBad=plan.hazards.filter(z=>z.sev==="bad"),hzWarn=plan.hazards.filter(z=>z.sev==="warn");
+  $("#summary").innerHTML=[
+    [(R.total-startD).toFixed(0)+" nm","Distance"],[`${Math.floor(plan.dur/24)}d ${Math.round(plan.dur%24)}h`,"Time underway"],
+    [fmt(plan.dep+plan.dur*HOUR),"Arrival (UTC+8)"],[worst?`${f0(worst.w.gust)} kn`:"—","Max gust"+(worst?" · +"+Math.round(worst.h)+"h":"")],
+    [worstH?`${f1(worstH.w.hs)} m`:"—","Max wave"+(worstH?" · +"+Math.round(worstH.h)+"h":"")],
+    [`${f0(fz.left)} L`,fz.ok?"Fuel at arrival · ok":"Fuel at arrival · below 20% reserve",fz.ok?"good":fz.left>0?"warn":"bad"],
+    [`${hzBad.length+hzWarn.length}`,"Hazards on route",hzBad.length?"bad":hzWarn.length?"warn":"good"]]
+    .map(([b,s,c])=>`<div><b class="${c||""}">${b}</b><span>${s}</span></div>`).join("");
+  const nowH=Math.ceil(Date.now()/HOUR)*HOUR;
+  let best=null;const base=fromBoat?dep:(LIVE.fc?Math.max(nowH,dep-48*HOUR):T0);
+  for(let k=0;k<=20;k++){const d=base+k*6*HOUR;const p=computePlan(R,d,plan.spd,interval,startD);if(p.hourly.some(x=>!fin(x.w.ws)))continue;
+    const sc=scorePlan(p);if(!best||sc<best.sc)best={d,sc,lv:Math.max(...p.hourly.map(x=>x.lv))};}
+  const hzLv=hzBad.length?2:hzWarn.length?1:0, overall=Math.max(maxLv,hzLv,fz.ok?0:1);
+  const v=$("#verdict");v.className="verdict"+(overall===2?" bad":overall===1?" warn":"");
+  if(OUTSIDE&&!LIVE.fc){v.className="verdict warn";
+    v.innerHTML=`<div><p class="t">${LIVE.err?"Forecast unavailable":"Loading the live forecast"}</p><p>${LIVE.err?`Open-Meteo could not be reached (${xesc(LIVE.err)}). Check the internet connection and reload.`:"Downloading ECMWF wind and wave forecasts for the route. This takes a few seconds."}</p></div>`;
+    const legs0=$("#legs");legs0.innerHTML="";plan.marks.forEach((m,i)=>legs0.appendChild(legRow(m,i)));
+    hazRows();srcTable();drawDynamic();drawTimeline();drawField();updateNow();renderBar();return;}
+  const items=[];
+  if(maxLv===2)items.push(`${hold} hours meet hold limits (≥28 kn, gusts ≥38, waves ≥3.5 m or within 90 nm of a storm centre).`);
+  else if(maxLv===1)items.push("Some sections are rough or wet, but the weather stays below hold limits.");
+  else items.push("Weather stays moderate the whole way.");
+  hzBad.forEach(z=>items.push(`Route passes through <b>${z.z.name}</b> at ${fmt(z.ms)}. Re-route.`));
+  hzWarn.forEach(z=>items.push((z.e<=0
+    ?`Route crosses <b>${z.z.name}</b> around ${fmt(z.ms)}${z.z.kind==="container"?" (estimated drift search area). Pass in daylight or slow down and post a lookout":""}.`
+    :`<b>${z.z.name}</b> ${f1(z.e)} nm from your track at ${fmt(z.ms)}${z.z.kind==="container"?" (estimated drift position)":""}.`)
+    +(z.z.kind==="container"&&isNight(z.ms)?" You pass it at night: keep SEA.AI alarms on and slow down through the area.":"")));
+  if(!fz.ok)items.push(`Fuel: ${f0(fz.need)} L needed incl. sea-state penalty, ${f0(fz.have)} L on board. Keep a 20% reserve.`);
+  if(nodata)items.push(`${nodata} hours fall outside the forecast range.`);
+  const noWaves=plan.hourly.filter(x=>fin(x.w.ws)&&!fin(x.w.hs));
+  if(LIVE.fc&&noWaves.length)items.push(`The wave forecast does not reach the last ${noWaves.length} hours yet (from ${fmt(plan.dep+noWaves[0].h*HOUR)}). Those sections are judged on wind only until it does.`);
+  const lead=(plan.dep-Date.now())/864e5;
+  if(LIVE.fc&&lead>5)items.push(`Departure is ${Math.round(lead)} days away. Forecasts this far ahead change a lot and firm up about 3 to 5 days out, so check again daily.`);
+  if(OUTSIDE)items.push(`This planner has no tropical cyclone model. Before leaving, check <a href="https://www.pagasa.dost.gov.ph/tropical-cyclone/severe-weather-bulletin" target="_blank" rel="noopener">PAGASA bulletins and gale warnings</a>, <a href="https://www.metoc.navy.mil/jtwc/jtwc.html" target="_blank" rel="noopener">JTWC</a>, the <a href="https://www.hko.gov.hk/en/index.html" target="_blank" rel="noopener">Hong Kong Observatory</a> and <a href="https://www.namria.gov.ph/downloads.aspx" target="_blank" rel="noopener">NAMRIA navigational warnings</a>.`);
+  const better=!fromBoat&&best&&Math.abs(best.d-plan.dep)>HOUR&&best.sc<scorePlan(plan)*0.85;
+  v.innerHTML=`<div><p class="t">${LVT[overall]}</p><ul>${items.map(i=>`<li>${i}</li>`).join("")}</ul>${better?`<p>Best weather window ${LIVE.fc?"from 2 days before to 3 days after your plan":"in the next 5 days"}: depart <b>${fmt(best.d)}</b> (${LVT[best.lv].toLowerCase()} at worst).</p><button type="button" class="btn accent" id="usebest">Use this departure</button>`:""}</div>`;
+  if(better)$("#usebest").onclick=()=>{$("#dep").value=toLocalInput(best.d);sel=-1;render();};
+  const legs=$("#legs");legs.innerHTML="";plan.marks.forEach((m,i)=>legs.appendChild(legRow(m,i)));
+  hazRows();srcTable();drawDynamic();drawTimeline();drawField();updateNow();renderBar();
+}
+function updateNow(){
+  const th=+$("#t").value,d=plan.startD+th*plan.spd,p=posAt(plan.R,d),ms=plan.dep+th*HOUR,w=wxAt(p.lon,p.lat,ms,[plan.R.key,d]),lv=level(w);
+  $("#now").innerHTML=`<strong>${fmt(ms)}</strong><span>+${th}h · ${Math.round(th*plan.spd)} nm</span><span>${card(w.wd)} ${f0(w.ws)}–${f0(w.gust)} kn</span><span>${f1(w.hs)} m ${douglas(w.hs)[1].toLowerCase()}</span><span>rain ${!fin(w.rain)?"—":w.rain<0.2?"none":w.rain.toFixed(1)+" mm/h"}</span><span class="pill ${fin(w.ws)?LV[lv]:"info"}">${fin(w.ws)?LVT[lv]:"No data"}</span>`;
+}
+function select(i){sel=i;const m=plan.marks[i];$("#t").value=Math.round(m.h);showTab("legs");
+  document.querySelectorAll("#legs .row").forEach(r=>r.classList.toggle("sel",+r.dataset.i===i));
+  const r=document.querySelector(`#legs .row[data-i="${i}"]`);if(r)r.scrollIntoView({block:"nearest"});
+  onScrub(true);}
+let raf=0;function onScrub(keepSel){if(!keepSel){sel=-1;document.querySelectorAll("#legs .row.sel").forEach(r=>r.classList.remove("sel"));}
+  cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{drawDynamic();drawTimeline();drawField();updateNow();if(!BOAT.sk)renderBar();});}
+
+/* ---------- export for Axiom: GPX in a zip ---------- */
+const xesc=s=>String(s).replace(/[<>&"]/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[c]));
+function buildGpx(){
+  const pl=plan,wpts=[];
+  pl.hazards.forEach(x=>{const a=x.a||hazAt(x.z,x.ms);const short=("HAZ "+x.z.name.split(" ")[0]).slice(0,16).toUpperCase();
+    wpts.push(`<wpt lat="${a.lat.toFixed(5)}" lon="${a.lon.toFixed(5)}"><name>${xesc(short)}</name><desc>${xesc(x.z.name+". "+x.z.note+(x.z.kind==="container"?" Estimated position at "+fmt(x.ms)+" (UTC+8), radius "+a.r.toFixed(1)+" nm.":"")+" Source: "+x.z.src)}</desc><sym>Danger</sym></wpt>`);});
+  pl.marks.forEach(m=>{const nm=(m.arrive?"ETA ":"T+"+String(Math.round(m.h)).padStart(2,"0")+" ")+fmt(m.ms,false).replace(":","");
+    wpts.push(`<wpt lat="${m.p.lat.toFixed(5)}" lon="${m.p.lon.toFixed(5)}"><name>${xesc(nm.slice(0,16))}</name><desc>${xesc(`${fmt(m.ms)} UTC+8 · wind ${card(m.w.wd)} ${f0(m.w.ws)} g${f0(m.w.gust)} kn · waves ${f1(m.w.hs)} m · ${LVT[m.lv]}`)}</desc><sym>Circle</sym></wpt>`);});
+  const rte=pl.R.wps.map((w,i)=>`<rtept lat="${w[1].toFixed(5)}" lon="${w[0].toFixed(5)}"><name>${xesc((String(i+1).padStart(2,"0")+" "+w[2]).slice(0,16))}</name></rtept>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Passage Weather Planner" xmlns="http://www.topografix.com/GPX/1/1">\n${wpts.join("\n")}\n<rte><name>${xesc(pl.R.short)}</name>${rte}</rte>\n</gpx>\n`;
+}
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function zipOne(name,text){
+  const data=new TextEncoder().encode(text),nm=new TextEncoder().encode(name),crc=crc32(data),d=new Date();
+  const time=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),date=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+  const lh=new DataView(new ArrayBuffer(30)),cd=new DataView(new ArrayBuffer(46)),eo=new DataView(new ArrayBuffer(22));
+  [[0,0x04034b50,4],[4,20,2],[6,0,2],[8,0,2],[10,time,2],[12,date,2],[14,crc,4],[18,data.length,4],[22,data.length,4],[26,nm.length,2],[28,0,2]].forEach(([o,v,s])=>s===4?lh.setUint32(o,v,true):lh.setUint16(o,v,true));
+  [[0,0x02014b50,4],[4,20,2],[6,20,2],[8,0,2],[10,0,2],[12,time,2],[14,date,2],[16,crc,4],[20,data.length,4],[24,data.length,4],[28,nm.length,2],[30,0,2],[32,0,2],[34,0,2],[36,0,2],[38,0,4],[42,0,4]].forEach(([o,v,s])=>s===4?cd.setUint32(o,v,true):cd.setUint16(o,v,true));
+  const cdOff=30+nm.length+data.length;
+  [[0,0x06054b50,4],[4,0,2],[6,0,2],[8,1,2],[10,1,2],[12,46+nm.length,4],[16,cdOff,4],[20,0,2]].forEach(([o,v,s])=>s===4?eo.setUint32(o,v,true):eo.setUint16(o,v,true));
+  return new Blob([lh,nm,data,cd,nm,eo],{type:"application/zip"});
+}
+const dlPromise=(window.claude&&typeof window.claude.use==="function")?window.claude.use("downloads").catch(()=>null):Promise.resolve(null);
+async function exportGpx(){
+  const msg=$("#gpxMsg"),gpx=buildGpx(),fname=`${plan.R.short}.gpx`;
+  const dl=await dlPromise;
+  if(dl){try{await dl.save({filename:`${plan.R.short}-axiom.zip`,data:zipOne(fname,gpx)});msg.textContent=`Saved. Unzip ${fname} onto a microSD card, then on the Axiom: Chart › Waypoints, Routes, Tracks › Import/Export › Import from card.`;}
+    catch(e){msg.textContent=e&&e.code==="declined"?"Not saved.":"Saving isn't available in this view.";}return;}
+  try{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([gpx],{type:"application/gpx+xml"}));a.download=fname;document.body.appendChild(a);a.click();a.remove();
+    msg.textContent=`Saved ${fname}. Copy it to a microSD card and import it on the Axiom.`;}catch(e){msg.textContent="Saving isn't available in this view.";}
+}
+
+/* ---------- wiring ---------- */
+drawMap();
+const night=store.get("pw.night")==="1";if(night){document.documentElement.dataset.mode="night";$("#night").setAttribute("aria-pressed","true");}
+$("#night").onclick=()=>{const on=document.documentElement.dataset.mode!=="night";if(on)document.documentElement.dataset.mode="night";else delete document.documentElement.dataset.mode;
+  $("#night").setAttribute("aria-pressed",on);store.set("pw.night",on?"1":"0");drawField();};
+$("#route").onchange=e=>{routeKey=e.target.value;sel=-1;render();};
+["#dep","#spd","#fuel","#burn","#fromBoat"].forEach(id=>$(id).onchange=()=>{sel=-1;render();});
+$("#model").onchange=e=>{LIVE.model=e.target.value;if(LIVE.fc||LIVE.err)loadForecast();};
+document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{interval=+b.dataset.int;
+  document.querySelectorAll(".seg button").forEach(x=>x.setAttribute("aria-pressed",x===b));sel=-1;render();});
+["haz","legs","src"].forEach(k=>$("#tab-"+k).onclick=()=>showTab(k));
+$("#t").oninput=()=>onScrub();
+$("#gpx").onclick=exportGpx;
+window.addEventListener("resize",()=>{if(plan){drawField();drawTimeline();}});
+try{window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>plan&&drawField());}catch(e){}
+new MutationObserver(()=>plan&&drawField()).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+showTab(tab);setChips();render();
+
+// On the boat (page served by a Signal K server with internet): live data and real forecasts.
+if(OUTSIDE){
+  const nowH=Math.ceil(Date.now()/HOUR)*HOUR;
+  if(location.protocol!=="file:")connectSignalK();
+  if(depMs()<nowH)$("#dep").value=toLocalInput(nowH);
+  const foot=document.querySelector(".foot");
+  if(foot)foot.innerHTML="<b>Not for navigation.</b> Forecasts load live in your browser from Open-Meteo: ECMWF IFS (CC-BY 4.0), NOAA GFS and DWD ICON, with waves, swell and currents from Open-Meteo Marine. They refresh every 3 hours while the page is open. Reefs, the payao advisory, the Manila anchorage robbery cluster and the NAVPHIL warnings are a fixed list checked on 28 Nov 2026. Check official forecasts and warnings before you leave.";
+  render();loadForecast();
+  setInterval(()=>{if(LIVE.fc&&Date.now()-LIVE.loadedAt>3*HOUR)loadForecast();},10*60e3);
+}
+})();
+</script>
+</body></html>
