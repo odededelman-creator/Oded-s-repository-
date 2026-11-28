@@ -363,10 +363,10 @@ async function omFetch(base,locs,hourly,extra){
   const out=[];
   for(let i=0;i<locs.length;i+=60){const part=locs.slice(i,i+60);
     let j=null,last=0;
-    for(const fd of [16,10,8,7]){
+    for(const fd of [16,15,14,12,10,8,7]){
       const url=`${base}?latitude=${part.map(p=>p[1].toFixed(2)).join(",")}&longitude=${part.map(p=>p[0].toFixed(2)).join(",")}&hourly=${hourly}&timezone=GMT&forecast_days=${fd}${extra||""}`;
       const r=await fetch(url);last=r.status;if(r.ok){j=await r.json();break;}if(r.status!==400)break;}
-    if(!j)throw new Error(base.split("/")[2]+" "+last);
+    if(!j)throw new Error(last===429?"the free forecast service is busy (too many requests); wait a minute and reload":base.split("/")[2]+" "+last);
     (Array.isArray(j)?j:[j]).forEach(x=>out.push(x));}
   return out;
 }
@@ -403,6 +403,12 @@ function gridWx(lon,lat,ms){const g=LIVE.grid;if(!g)return finish(null);
 function routeWx(key,d,ms){const rs=LIVE.route[key];if(!rs)return null;
   const step=rs.step,i=Math.max(0,Math.min(rs.ser.loc.length-2,Math.floor(d/step))),f=Math.max(0,Math.min(1,d/step-i));
   return finish(mix([[i,1-f],[i+1,f]],rs.ser,ms));}
+async function loadRoute(key){ // forecast at points every 12 nm along one route
+  const R=buildRoute(ROUTES[key]),step=12,locs=[],mdl=`&models=${LIVE.model}&wind_speed_unit=kn`;
+  for(let d=0;d<=R.total+step;d+=step){const p=posAt(R,d);locs.push([p.lon,p.lat]);}
+  const [ra,rm]=await Promise.all([omFetch("https://api.open-meteo.com/v1/forecast",locs,ATM,mdl),omFetch("https://marine-api.open-meteo.com/v1/marine",locs,MAR,"").catch(()=>null)]);
+  LIVE.route[key]={step,ser:seriesFrom(ra,rm)};
+}
 async function loadForecast(){
   LIVE.err="";LIVE.loading=true;setChips();
   try{
@@ -411,10 +417,7 @@ async function loadForecast(){
     const [ga,gm]=await Promise.all([omFetch("https://api.open-meteo.com/v1/forecast",g,ATM,mdl),omFetch("https://marine-api.open-meteo.com/v1/marine",g,MAR,"").catch(()=>null)]);
     LIVE.grid=seriesFrom(ga,gm);
     LIVE.route={};
-    for(const key in ROUTES){const R=buildRoute(ROUTES[key]),step=12,locs=[];
-      for(let d=0;d<=R.total+step;d+=step){const p=posAt(R,d);locs.push([p.lon,p.lat]);}
-      const [ra,rm]=await Promise.all([omFetch("https://api.open-meteo.com/v1/forecast",locs,ATM,mdl),omFetch("https://marine-api.open-meteo.com/v1/marine",locs,MAR,"").catch(()=>null)]);
-      LIVE.route[key]={step,ser:seriesFrom(ra,rm)};}
+    await loadRoute(routeKey);
     LIVE.fc=true;LIVE.loadedAt=Date.now();
   }catch(e){LIVE.err=String(e.message||e);}
   LIVE.loading=false;setChips();render();
@@ -881,7 +884,8 @@ drawMap();
 const night=store.get("pw.night")==="1";if(night){document.documentElement.dataset.mode="night";$("#night").setAttribute("aria-pressed","true");}
 $("#night").onclick=()=>{const on=document.documentElement.dataset.mode!=="night";if(on)document.documentElement.dataset.mode="night";else delete document.documentElement.dataset.mode;
   $("#night").setAttribute("aria-pressed",on);store.set("pw.night",on?"1":"0");drawField();};
-$("#route").onchange=e=>{routeKey=e.target.value;sel=-1;render();};
+$("#route").onchange=e=>{routeKey=e.target.value;sel=-1;render();
+  if(LIVE.fc&&!LIVE.route[routeKey])loadRoute(routeKey).then(()=>render()).catch(e=>{LIVE.err=String(e.message||e);setChips();});};
 ["#dep","#spd","#fuel","#burn","#fromBoat"].forEach(id=>$(id).onchange=()=>{sel=-1;render();});
 $("#model").onchange=e=>{LIVE.model=e.target.value;if(LIVE.fc||LIVE.err)loadForecast();};
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{interval=+b.dataset.int;
