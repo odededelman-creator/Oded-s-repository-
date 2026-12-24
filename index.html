@@ -195,6 +195,7 @@ table.src td:first-child{font-weight:600;white-space:nowrap}
       </div>
       <div class="legend">
         <span>Wind</span><canvas class="ramp" id="ramp" width="110" height="8"></canvas><span>0 · 10 · 20 · 30 · 40+ kn</span>
+        <span>→ wind arrows point where the wind blows; longer is stronger</span>
         <span>▒ rain</span>
         <span><span class="sw" style="background:var(--route)"></span>route</span>
         <span><span class="sw" style="background:var(--bad)"></span>reef / area</span>
@@ -637,6 +638,19 @@ function drawField(){
     if(w.rain>1.5){ctx.fillStyle=mode==="light"?`rgba(30,60,140,${Math.min(0.45,w.rain/30)})`:mode==="night"?`rgba(255,80,40,${Math.min(0.4,w.rain/30)})`:`rgba(160,200,255,${Math.min(0.55,w.rain/30)})`;
       const dots=Math.min(6,Math.ceil(w.rain/5));for(let q=0;q<dots;q++)ctx.fillRect(i*cw+((q*37)%10)/10*cw,j*ch+((q*53)%10)/10*ch,1.6*dpr,1.6*dpr);}
   }
+  // Wind arrows across the map: each points the way the wind blows, longer = stronger.
+  const ink=getComputedStyle(document.documentElement).getPropertyValue("--ink").trim()||"#14304A";
+  const step=Math.max(34,Math.min(52,box.width/14))*dpr;
+  ctx.save();ctx.strokeStyle=ink;ctx.fillStyle=ink;ctx.globalAlpha=mode==="light"?0.6:0.75;ctx.lineWidth=1.4*dpr;ctx.lineCap="round";
+  for(let y=step/2;y<Hh;y+=step)for(let x=step/2;x<W;x+=step){
+    const lon=BB.lon0+x/W*(BB.lon1-BB.lon0), lat=BB.lat1-y/Hh*(BB.lat1-BB.lat0);
+    const w=wxAt(lon,lat,ms);if(!fin(w.ws)||!fin(w.wd))continue;
+    const len=(8+Math.min(w.ws,45)*0.45)*dpr, a=(w.wd+180)*D2R, dx=Math.sin(a)*len/2, dy=-Math.cos(a)*len/2, x2=x+dx, y2=y+dy;
+    ctx.beginPath();ctx.moveTo(x-dx,y-dy);ctx.lineTo(x2,y2);ctx.stroke();
+    const hl=Math.min(5.5*dpr,len*0.45),b=Math.atan2(dy,dx);
+    ctx.beginPath();ctx.moveTo(x2,y2);ctx.lineTo(x2-hl*Math.cos(b-0.45),y2-hl*Math.sin(b-0.45));ctx.lineTo(x2-hl*Math.cos(b+0.45),y2-hl*Math.sin(b+0.45));ctx.closePath();ctx.fill();
+  }
+  ctx.restore();
   const rc=$("#ramp").getContext("2d");for(let x=0;x<110;x++){rc.fillStyle=`rgb(${ramp(x/110*45,mode)})`;rc.fillRect(x,0,1,8);}
 }
 
