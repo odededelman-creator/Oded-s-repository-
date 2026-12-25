@@ -6,7 +6,7 @@
 :root{
   --sea:#E4ECF0; --land:#D9D2BD; --land-edge:#A79C7E; --paper:#F5F7F7; --ink:#14304A; --muted:#5D7183;
   --line:#C5D2DA; --route:#B0207A; --route-soft:rgba(176,32,122,.18);
-  --good:#2E8B57; --warn:#C98A0B; --bad:#C2362B; --card:#FFFFFF; --haz:#D9640F;
+  --good:#2E8B57; --warn:#C98A0B; --bad:#C2362B; --card:#FFFFFF; --haz:#D9640F; --wave:#0A5F80;
   --f-display:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;
   --f-body:"Barlow",system-ui,-apple-system,"Segoe UI",sans-serif;
   --f-data:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
@@ -14,16 +14,16 @@
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
   --sea:#0D1A24; --land:#22303A; --land-edge:#3D4F5C; --paper:#09131B; --ink:#DCE7EE; --muted:#8CA1B1;
   --line:#22384A; --route:#EA6CBD; --route-soft:rgba(234,108,189,.22);
-  --good:#4CC28A; --warn:#E6B33C; --bad:#F06A5E; --card:#101F2B; --haz:#F59A4A; color-scheme:dark}}
+  --good:#4CC28A; --warn:#E6B33C; --bad:#F06A5E; --card:#101F2B; --haz:#F59A4A; --wave:#8ADCF5; color-scheme:dark}}
 :root[data-theme="dark"]{
   --sea:#0D1A24; --land:#22303A; --land-edge:#3D4F5C; --paper:#09131B; --ink:#DCE7EE; --muted:#8CA1B1;
   --line:#22384A; --route:#EA6CBD; --route-soft:rgba(234,108,189,.22);
-  --good:#4CC28A; --warn:#E6B33C; --bad:#F06A5E; --card:#101F2B; --haz:#F59A4A; color-scheme:dark}
+  --good:#4CC28A; --warn:#E6B33C; --bad:#F06A5E; --card:#101F2B; --haz:#F59A4A; --wave:#8ADCF5; color-scheme:dark}
 /* Night watch: red-only palette that keeps night vision, like an MFD night mode */
 :root[data-mode="night"]{
   --sea:#070000; --land:#1A0503; --land-edge:#3A0D08; --paper:#000000; --ink:#E0472E; --muted:#93301F;
   --line:#2A0B06; --route:#FF5A3C; --route-soft:rgba(255,90,60,.16);
-  --good:#B8452C; --warn:#E0472E; --bad:#FF2A10; --card:#0B0201; --haz:#FF6A3C; color-scheme:dark}
+  --good:#B8452C; --warn:#E0472E; --bad:#FF2A10; --card:#0B0201; --haz:#FF6A3C; --wave:#B8452C; color-scheme:dark}
 *{box-sizing:border-box}
 body{background:var(--paper);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.45}
 .wrap{max-width:1280px;margin:0 auto;padding-inline:16px;padding-block:14px 40px;display:grid;gap:14px}
@@ -190,8 +190,8 @@ table.spd .k{color:var(--muted);font-size:10.5px} .warnc{color:var(--warn)}
     <label for="fuel">Fuel on board (L)
       <input id="fuel" type="number" min="0" step="50" value="3000">
     </label>
-    <label for="burnOut">Burn at this speed
-      <output id="burnOut" class="out">—</output>
+    <label for="burn">Burn at this speed (L/h) <span id="burnNm" style="text-transform:none;letter-spacing:0"></span>
+      <input id="burn" type="number" min="0.5" step="0.5" value="14">
     </label>
     <label for="mode">Routing
       <select id="mode">
@@ -215,7 +215,8 @@ table.spd .k{color:var(--muted);font-size:10.5px} .warnc{color:var(--warn)}
       </div>
       <div class="legend">
         <span>Wind</span><canvas class="ramp" id="ramp" width="110" height="8"></canvas><span>0 · 10 · 20 · 30 · 40+ kn</span>
-        <span>→ wind arrows point where the wind blows; longer is stronger</span>
+        <span>→ wind blows this way; longer is stronger</span>
+        <span style="color:var(--wave)">⇢ waves travel this way; longer is higher</span>
         <span>▒ rain</span>
         <span><span class="sw" style="background:var(--route)"></span>route</span>
         <span>┄ waypoint route</span>
@@ -808,6 +809,19 @@ function drawField(){
     ctx.beginPath();ctx.moveTo(x2,y2);ctx.lineTo(x2-hl*Math.cos(b-0.45),y2-hl*Math.sin(b-0.45));ctx.lineTo(x2-hl*Math.cos(b+0.45),y2-hl*Math.sin(b+0.45));ctx.closePath();ctx.fill();
   }
   ctx.restore();
+  // Wave arrows (dashed): each points the way the waves travel, longer = higher.
+  const wcol=getComputedStyle(document.documentElement).getPropertyValue("--wave").trim()||"#0A5F80";
+  ctx.save();ctx.strokeStyle=wcol;ctx.globalAlpha=mode==="light"?0.9:0.85;ctx.lineWidth=1.7*dpr;ctx.lineCap="round";
+  for(let y=step;y<Hh;y+=step)for(let x=step;x<W;x+=step){
+    const lon=BB.lon0+x/W*(BB.lon1-BB.lon0), lat=BB.lat1-y/Hh*(BB.lat1-BB.lat0);
+    const w=wxAt(lon,lat,ms);if(!fin(w.hs)||w.hs<0.2)continue;
+    const dir=fin(w.mwd)?w.mwd:(fin(w.wwh)&&fin(w.swell)&&w.wwh<w.swell?w.swd:(fin(w.wwd)?w.wwd:(fin(w.swd)&&!(w.hs>w.swell*1.4)?w.swd:w.wd)));
+    if(!fin(dir))continue;
+    const len=(7+Math.min(w.hs,5)*4.5)*dpr, a=(dir+180)*D2R, dx=Math.sin(a)*len/2, dy=-Math.cos(a)*len/2, x2=x+dx, y2=y+dy, b=Math.atan2(dy,dx), hl=Math.min(5*dpr,len*0.4);
+    ctx.setLineDash([3*dpr,3*dpr]);ctx.beginPath();ctx.moveTo(x-dx,y-dy);ctx.lineTo(x2,y2);ctx.stroke();
+    ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x2-hl*Math.cos(b-0.6),y2-hl*Math.sin(b-0.6));ctx.lineTo(x2,y2);ctx.lineTo(x2-hl*Math.cos(b+0.6),y2-hl*Math.sin(b+0.6));ctx.stroke();
+  }
+  ctx.restore();
   const rc=$("#ramp").getContext("2d");for(let x=0;x<110;x++){rc.fillStyle=`rgb(${ramp(x/110*45,mode)})`;rc.fillRect(x,0,1,8);}
 }
 
@@ -911,7 +925,7 @@ function boatPane(R,startD){ // speed options on this route, and the editable bo
     <div style="overflow-x:auto"><table class="spd"><thead><tr><th>Calm speed</th><th>Time</th><th>Arrival</th><th>Fuel used</th><th>L/nm</th><th>Fuel left</th><th>Uncomfortable</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p>Tap a row to use that speed. Fuel left counts from ${f0(have)} L on board; amber means less than a 20% reserve.</p>
     <h3>Boat model · ${xesc(BM.name)}</h3>
-    <p>Fuel burn for both engines at each calm-water speed. These are estimates fitted to published Iliad 53 figures, so replace them with readings from your own boat.</p>
+    <p>Fuel burn for both engines at each calm-water speed. These are estimates fitted to published Iliad 53 figures, so replace them with readings from your own boat. To add another speed, set it at the top of the page and type its burn there.</p>
     <div class="curve">${BM.curve.map((r,i)=>`<label for="bc${i}">${r[0]} kn · L/h<input id="bc${i}" type="number" min="0" step="0.5" value="${r[1]}"></label>`).join("")}</div>
     <label for="bloss" style="max-width:260px">Speed lost in 2 m head seas (%)<input id="bloss" type="number" min="0" max="60" step="1" value="${BM.loss2m}"></label>
     <div><button type="button" class="btn" id="breset">Reset to the Iliad 53F estimates</button></div></div>`;
@@ -991,7 +1005,8 @@ function render(){
   if(R!==base)plan.base=base;
   const pd=R!==base&&!boatStart?computePlan(base,dep,spd,interval,0):null; // the waypoint route, for comparison
   plan.hazards=hazardScan(plan);
-  $("#burnOut").textContent=`${f0(burnAt(spd))} L/h · ${(burnAt(spd)/spd).toFixed(1)} L/nm`;
+  if(document.activeElement!==$("#burn"))$("#burn").value=+burnAt(spd).toFixed(1);
+  $("#burnNm").textContent=`· ${(burnAt(spd)/spd).toFixed(1)} L/nm`;
   const t=$("#t");t.max=Math.ceil(plan.dur);if(+t.value>plan.dur)t.value=Math.floor(plan.dur);
   const fz=fuelPlan(plan);
   const pick=(f)=>plan.hourly.reduce((a,b)=>fin(f(b))&&(!a||f(b)>f(a))?b:a,null);
@@ -1101,6 +1116,10 @@ $("#night").onclick=()=>{const on=document.documentElement.dataset.mode!=="night
   $("#night").setAttribute("aria-pressed",on);store.set("pw.night",on?"1":"0");drawField();};
 $("#route").onchange=e=>{routeKey=e.target.value;sel=-1;render();};
 const m0=store.get("pw.mode");if(m0&&["balanced","comfort","fast","direct"].includes(m0))$("#mode").value=m0;
+$("#burn").onchange=e=>{ // typing a burn figure writes it into the boat model at the current speed
+  const v=parseFloat(e.target.value),sp=speed();if(!(fin(v)&&v>0))return render();
+  const row=BM.curve.find(r=>Math.abs(r[0]-sp)<0.01);if(row)row[1]=v;else{BM.curve.push([sp,v]);BM.curve.sort((a,b)=>a[0]-b[0]);}
+  store.set("pw.boat",JSON.stringify(BM));sel=-1;render();};
 $("#mode").onchange=e=>{store.set("pw.mode",e.target.value);sel=-1;render();};
 ["#dep","#spd","#fuel","#fromBoat"].forEach(id=>$(id).onchange=()=>{sel=-1;render();});
 $("#model").onchange=e=>{LIVE.model=e.target.value;if(LIVE.fc||LIVE.err)loadForecast();};
