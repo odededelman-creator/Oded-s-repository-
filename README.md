@@ -8,6 +8,11 @@ reach each section of the route, plus reefs and navigational warnings along the 
   [Open-Meteo](https://open-meteo.com) (ECMWF IFS, NOAA GFS, DWD ICON, Open-Meteo Marine).
 - The hazard list (reefs, NAVPHIL warnings, ReCAAP anchorage robberies, payao advisory) is
   fixed in the page and was checked on 28 Nov 2026.
+- Routing: finds the best path across the open-sea section for the forecast (balanced, most
+  comfortable or fastest), keeping clear of land, reefs and warning areas. It uses a weather grid
+  of about 45 nm and a simplified coastline, so check the track on a real chart.
+- Boat model: an editable speed and fuel curve (default: estimates for an Iliad 53F), speed lost
+  in head seas, and a sea-comfort rating from wave height, period and direction.
 - Not for navigation. Check official forecasts and warnings (PAGASA, JTWC, Hong Kong
   Observatory, NAMRIA) before departure.
 
