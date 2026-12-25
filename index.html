@@ -201,6 +201,12 @@ table.spd .k{color:var(--muted);font-size:10.5px} .warnc{color:var(--warn)}
         <option value="direct">Waypoint route (no routing)</option>
       </select>
     </label>
+    <label for="spdMode">Speed by leg
+      <select id="spdMode">
+        <option value="vary">Recommended, 7–10 kn</option>
+        <option value="fixed">Hold one speed</option>
+      </select>
+    </label>
     <label class="inline" for="fromBoat"><input id="fromBoat" type="checkbox" disabled> Plan from boat position, now</label>
   </section>
 
@@ -478,7 +484,7 @@ const steepOf=(h,T)=>fin(h)&&fin(T)&&T>0?h/(1.56*T*T):NaN;              // wave 
 const steepF=s=>fin(s)?Math.max(0.6,Math.min(1.5,0.7+(s-0.02)/0.03*0.7)):1;
 const CF=["Comfortable","Moderate","Uncomfortable","Rough"], CFC=["good","info","warn","bad"], CFV=["--good","--muted","--warn","--bad"];
 const seaWord=a=>a<30?"on the bow":a<65?"on the bow quarter":a<115?"on the beam":a<150?"on the stern quarter":"from astern";
-function seaState(w,course){ // comfort index D (about metres of head sea), speed-loss index L
+function seaState(w,course,v){ // comfort index D (about metres of head sea at 8 kn), speed-loss index L
   const parts=[];
   if(!fin(w.wwh)&&fin(w.hs)&&fin(w.swell)&&fin(w.ws)) // no wind-sea data: split it out of the total, period from wind speed
     w={...w,wwh:Math.sqrt(Math.max(0,w.hs*w.hs-w.swell*w.swell)),wwp:Math.min(8,2.5+0.17*w.ws),wwd:w.wd};
@@ -489,12 +495,13 @@ function seaState(w,course){ // comfort index D (about metres of head sea), spee
   let d2=0,l2=0,dom=null;
   parts.forEach((p,i)=>{if(!(p.h>0))return;const a=fin(p.dir)?relAng(p.dir,course):45,st=steepOf(p.h,p.T);
     const sf=steepF(st)*((opp&&i===0)?1+Math.min(0.5,0.2*w.cur):1);
-    p.a=a;p.st=st;p.D=p.h*lerpT(DIR_COMF,a)*sf;p.L=p.h*lerpT(DIR_LOSS,a)*sf;d2+=p.D*p.D;l2+=p.L*p.L;if(!dom||p.D>dom.D)dom=p;});
+    const vf=fin(v)?Math.max(0.7,Math.min(1.5,1+0.12*(v-8)*Math.max(0,Math.cos(a*D2R)))):1; // driving faster into the sea is harder
+    p.a=a;p.st=st;p.D=p.h*lerpT(DIR_COMF,a)*sf*vf;p.L=p.h*lerpT(DIR_LOSS,a)*sf;d2+=p.D*p.D;l2+=p.L*p.L;if(!dom||p.D>dom.D)dom=p;});
   const D=Math.sqrt(d2);
   return {D,L:Math.sqrt(l2),cat:D<0.8?0:D<1.5?1:D<2.4?2:3,dom,opp};
 }
 function sogAt(calm,w,course){ // speed at a fixed throttle setting
-  const st=seaState(w,course);let loss=0;
+  const st=seaState(w,course,calm);let loss=0;
   if(st.L>0)loss=(BM.loss2m/100)*Math.pow(st.L/2,1.5);
   if(fin(w.ws)&&fin(w.wd))loss+=0.0015*Math.max(0,w.ws*Math.cos((w.wd-course)*D2R)-10);
   loss=Math.min(0.5,loss);
@@ -646,26 +653,46 @@ const speed=()=>Math.min(maxSpd(),num("#spd",8));
 function fuelOnBoard(){const b=boatFuelL();return BOAT.sk&&fin(b)?b:num("#fuel",3000);}
 function burnRate(){const b=boatBurn();return BOAT.sk&&fin(b)?b:burnAt(speed());}
 
-function computePlan(R,dep,spd,step,startD){ // run the passage in half-hour steps; speed changes with the sea
+function computePlan(R,dep,spd,step,startD,prof){ // run the passage in half-hour steps; prof = calm-water speed for each leg of `step` hours
   startD=startD||0;const DT=0.5,hourly=[];
-  const sample=(h,d)=>{const p=posAt(R,d),ms=dep+h*HOUR,w=wxAt(p.lon,p.lat,ms),s=sogAt(spd,w,p.course);return {h,ms,d,p,w,lv:level(w),cf:s.st,sog:s.sog,stw:s.stw};};
-  let d=startD,h=0,cur=sample(0,d),guard=0;hourly.push(cur);
-  while(d<R.total-1e-6&&guard++<4000){const dd=cur.sog*DT;
-    if(d+dd>=R.total){h+=(R.total-d)/cur.sog;d=R.total;break;}
-    d+=dd;h+=DT;cur=sample(h,d);if(Number.isInteger(h))hourly.push(cur);}
-  const dur=Math.max(0.01,h),last=sample(dur,R.total);
+  const vAt=h=>prof?prof[Math.min(prof.length-1,Math.floor(h/step+1e-9))]:spd;
+  const sample=(h,d,fuel)=>{const p=posAt(R,d),ms=dep+h*HOUR,w=wxAt(p.lon,p.lat,ms),v=vAt(h),s=sogAt(v,w,p.course);return {h,ms,d,p,w,lv:level(w),cf:s.st,sog:s.sog,stw:s.stw,v,fuel};};
+  let d=startD,h=0,fuel=0,pen=0,dev=0,cur=sample(0,d,0),guard=0;hourly.push(cur);
+  while(d<R.total-1e-6&&guard++<4000){const dt=Math.min(DT,(R.total-d)/cur.sog);
+    fuel+=burnAt(cur.v)*dt;dev+=dt*(cur.v-spd)*(cur.v-spd);
+    pen+=dt*((fin(cur.cf.D)?Math.pow(Math.max(0,cur.cf.D-0.8),2):0)+(cur.lv===2?4:0));
+    d+=cur.sog*dt;h+=dt;if(dt<DT){d=R.total;break;}
+    cur=sample(h,d,fuel);if(Number.isInteger(h))hourly.push(cur);}
+  const dur=Math.max(0.01,h),last=sample(dur,R.total,fuel);
   if(hourly[hourly.length-1].h<dur-1e-6)hourly.push(last);
   const marks=hourly.filter(x=>x.h<dur-1e-6&&Number.isInteger(x.h/step));marks.push({...last,arrive:1});
-  const pl={R,dep,spd,dur,startD,marks,hourly};
+  const pl={R,dep,spd,dur,startD,marks,hourly,fuel,pen,dev,prof:prof||null,step,vAt};
   pl.dAt=hh=>{const a=hourly;if(hh<=0)return a[0].d;if(hh>=dur)return R.total;let i=Math.min(a.length-2,Math.floor(hh));
     while(i>0&&a[i].h>hh)i--;const x=a[i],y=a[i+1];return x.d+(y.d-x.d)*(hh-x.h)/((y.h-x.h)||1);};
   pl.at=hh=>{const a=hourly;return a[Math.max(0,Math.min(a.length-1,Math.round(hh)))];};
   return pl;
 }
+const SPD_OPTS=[7,7.5,8,8.5,9,9.5,10];
+let SC={key:"",val:null};
+function bestSpeeds(R,dep,v0,step,startD){ // a speed for each leg, 7 to 10 kn, that gives the easiest ride; stays at v0 where nothing is gained
+  const key=[JSON.stringify(R.wps),Math.round(dep/6e5),v0,step,startD.toFixed(1),LIVE.fc,LIVE.loadedAt,JSON.stringify(BM)].join("|");
+  if(SC.key===key)return SC.val;
+  const n=Math.ceil(computePlan(R,dep,7,step,startD).dur/step)+1,prof=new Array(n).fill(v0);
+  const cost=q=>{const pl=computePlan(R,dep,v0,step,startD,q);return pl.pen+0.04*pl.dev+0.02*pl.dur;};
+  let c=cost(prof);
+  for(let sweep=0;sweep<3;sweep++){let changed=false;
+    for(let k=0;k<n;k++){let bv=prof[k];
+      for(const v of SPD_OPTS){if(v===prof[k])continue;const q=prof.slice();q[k]=v;const cq=cost(q);if(cq<c-1e-6){c=cq;bv=v;}}
+      if(bv!==prof[k]){prof[k]=bv;changed=true;}}
+    if(!changed)break;}
+  const p0=computePlan(R,dep,v0,step,startD).pen,p1=computePlan(R,dep,v0,step,startD,prof).pen;
+  if(!(p0-p1>=0.03*p0))prof.fill(v0); // not worth changing speed for less than a 3% easier ride
+  SC={key,val:prof};return prof;
+}
 const uncomf=pl=>pl.hourly.filter((x,i)=>i<pl.hourly.length-1&&x.cf&&x.cf.cat>=2).length;
 function scorePlan(pl){return pl.hourly.reduce((a,x)=>a+(x.lv===2?10:x.lv)+(fin(x.w.ws)?x.w.ws/40:5)+(x.cf&&x.cf.cat>=2?(x.cf.cat-1)*1.5:0),0);}
 function fuelPlan(pl){ // litres at this throttle setting for the time the passage takes
-  const need=burnAt(pl.spd)*pl.dur,have=fuelOnBoard();return {need,have,reserve:need*0.2,left:have-need,ok:have-need>=need*0.2};
+  const need=pl.fuel,have=fuelOnBoard();return {need,have,reserve:need*0.2,left:have-need,ok:have-need>=need*0.2};
 }
 function hazardScan(pl){
   const res=[];
@@ -836,8 +863,8 @@ function drawField(){
 
 /* ---------- timeline ---------- */
 function drawTimeline(){
-  const svg=$("#tl");svg.innerHTML="";const pl=plan,hr=pl.hourly,cw=(svg.parentElement.clientWidth||600)-16,VW=Math.max(600,Math.min(1400,Math.round(cw*300/280))),L=40,Rr=VW-15,top1=18,h1=100,top2=150,h2=90,band=262,band2=273;
-  svg.setAttribute("viewBox",`0 0 ${VW} 312`);
+  const svg=$("#tl");svg.innerHTML="";const pl=plan,hr=pl.hourly,cw=(svg.parentElement.clientWidth||600)-16,VW=Math.max(600,Math.min(1400,Math.round(cw*300/280))),L=40,Rr=VW-15,top1=18,h1=100,top2=150,h2=90,band=262,band2=273,spY=band2+37;
+  svg.setAttribute("viewBox",`0 0 ${VW} ${pl.prof?326:312}`);
   const X=h=>L+(h/pl.dur)*(Rr-L);
   const mx=a=>{const f=a.filter(fin);return f.length?Math.max(...f):0;};
   const maxW=Math.max(30,Math.ceil(mx(hr.map(x=>x.w.gust))/10)*10), maxH=Math.max(3,Math.ceil(mx(hr.map(x=>x.w.hs))));
@@ -866,6 +893,9 @@ function drawTimeline(){
   for(let ms=firstTick;ms<=pl.dep+pl.dur*HOUR;ms+=12*HOUR){const x=X((ms-pl.dep)/HOUR);
     el("line",{x1:x,x2:x,y1:top1,y2:band,stroke:"var(--line)","stroke-width":"0.6"},svg);
     txt(ax,{x,y:band2+23,"text-anchor":"middle"},fmt(ms).replace(/ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/,""));}
+  if(pl.prof){txt(ax,{x:L-4,y:spY,"text-anchor":"end","font-size":"8.5"},"set kn");
+    for(let k=0;k*pl.step<pl.dur;k++){const a=k*pl.step,b=Math.min(pl.dur,a+pl.step),v=pl.prof[Math.min(pl.prof.length-1,k)];if(X(b)-X(a)<14)continue;
+      txt(ax,{x:(X(a)+X(b))/2,y:spY,"text-anchor":"middle","font-weight":v!==pl.spd?"600":"400",fill:v!==pl.spd?"var(--route)":"var(--muted)"},v);}}
   const sx=X(+$("#t").value);el("line",{x1:sx,x2:sx,y1:top1-4,y2:band2+10,stroke:"var(--route)","stroke-width":"1.5"},svg);
   svg.onclick=e=>{const r=svg.getBoundingClientRect(),vx=(e.clientX-r.left)/r.width*VW;$("#t").value=Math.round(Math.max(0,Math.min(pl.dur,(vx-L)/(Rr-L)*pl.dur)));onScrub();};
 }
@@ -903,7 +933,7 @@ function legRow(m,i){
   <span><span class="k">Waves</span> ${f1(w.hs)} m · ${dgn}${fin(dg)?" ("+dg+")":""}</span>
   <span><span class="k">Swell</span> ${f1(w.swell)} m ${f0(w.swp)} s ${card(w.swd)}</span>
   ${m.cf&&m.cf.cat>=0?`<span><span class="k">Ride</span> <span class="pill ${CFC[m.cf.cat]}">${CF[m.cf.cat]}</span> ${seaText(m.cf)}</span>`:""}
-  <span><span class="k">Speed</span> ${f1(m.sog)} kn over ground</span>
+  <span><span class="k">Speed</span> ${plan.prof&&m.v!==plan.spd?`<b>set ${m.v} kn</b>`:`set ${m.v} kn`} · ${f1(m.sog)} kn over ground</span>
   <span><span class="k">Rain</span> ${!fin(w.rain)?"—":w.rain<0.2?"none":w.rain.toFixed(1)+" mm/h"}</span>
   <span><span class="k">Pres</span> ${f0(w.pres)} hPa</span>
   ${fin(w.cur)?`<span><span class="k">Current</span> ${w.cur.toFixed(1)} kn → ${card(w.curDir)}</span>`:""}
@@ -928,11 +958,11 @@ function srcTable(){
 function boatPane(R,startD){ // speed options on this route, and the editable boat model
   const pane=$("#boatPane"),cur=plan.spd,have=fuelOnBoard(),dist=Math.max(1,R.total-startD);
   const set=[...new Set([7,8,9,10,12,15,18,cur])].filter(v=>v<=maxSpd()+1e-6).sort((a,b)=>a-b);
-  const rows=set.map(v=>{const p=v===cur?plan:computePlan(R,plan.dep,v,6,startD),need=burnAt(v)*p.dur,left=have-need;
+  const rows=set.map(v=>{const p=v===cur&&!plan.prof?plan:computePlan(R,plan.dep,v,6,startD),need=p.fuel,left=have-need;
     return `<tr data-v="${v}" class="${v===cur?"cur":""}"><td>${v} kn${v>=7&&v<=9?' <span class="k">economy</span>':""}</td><td>${Math.floor(p.dur/24)}d ${Math.round(p.dur%24)}h</td><td>${fmt(p.dep+p.dur*HOUR)}</td><td>${f0(need)} L</td><td>${(need/dist).toFixed(1)}</td><td class="${left>=need*0.2?"":"warnc"}">${f0(left)} L</td><td>${uncomf(p)} h</td></tr>`;}).join("");
   pane.innerHTML=`<div class="bm"><h3>Speed options on this route</h3>
     <div style="overflow-x:auto"><table class="spd"><thead><tr><th>Calm speed</th><th>Time</th><th>Arrival</th><th>Fuel used</th><th>L/nm</th><th>Fuel left</th><th>Uncomfortable</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p>Tap a row to use that speed. Fuel left counts from ${f0(have)} L on board; amber means less than a 20% reserve.</p>
+    <p>Each row holds one speed for the whole passage. Tap a row to use that speed. Fuel left counts from ${f0(have)} L on board; amber means less than a 20% reserve.</p>
     <h3>Boat model · ${xesc(BM.name)}</h3>
     <p>Fuel burn for both engines at each calm-water speed. These are estimates fitted to published Iliad 53 figures, so replace them with readings from your own boat. To add another speed, set it at the top of the page and type its burn there.</p>
     <div class="curve">${BM.curve.map((r,i)=>`<label for="bc${i}">${r[0]} kn · L/h<input id="bc${i}" type="number" min="0" step="0.5" value="${r[1]}"></label>`).join("")}</div>
@@ -959,11 +989,11 @@ function renderBar(){
     b={label:"Live · Signal K",pos,sog:BOAT.sog,cog:BOAT.cog,hdg:BOAT.hdg,tws:BOAT.tws,twd,fcws:fc?fc.ws:NaN,depth:BOAT.depth,pres:BOAT.pres,trend:tr,fuel:fuelOnBoard(),burn:burnRate(),rpm:rpm.length?rpm.reduce((a,c)=>a+c,0)/rpm.length:NaN};
   }else{const dNow=plan.dAt(th),p=posAt(plan.R,dNow),ms=plan.dep+th*HOUR,w=wxAt(p.lon,p.lat,ms),w3=wxAt(p.lon,p.lat,ms-3*HOUR),smp=plan.at(th);
     const fromEnd=Math.min(dNow,plan.R.total-dNow);
-    const used=burnAt(plan.spd)*Math.min(th,plan.dur);
+    const used=smp.fuel;
     b=OUTSIDE?{label:"Boat not connected · planned values and forecast at the slider position",pos:{lat:p.lat,lon:p.lon},sog:smp.sog,cog:p.course,hdg:p.course,
-        tws:w.ws,twd:w.wd,fcws:NaN,windNote:"forecast",depth:NaN,pres:w.pres,trend:w.pres-w3.pres,fuel:num("#fuel",3000)-used,burn:burnAt(plan.spd),rpm:NaN,seaNote:"connects on the boat"}
+        tws:w.ws,twd:w.wd,fcws:NaN,windNote:"forecast",depth:NaN,pres:w.pres,trend:w.pres-w3.pres,fuel:num("#fuel",3000)-used,burn:burnAt(smp.v),rpm:NaN,seaNote:"connects on the boat"}
       :{label:"Simulated at slider time",pos:{lat:p.lat,lon:p.lon},sog:smp.sog,cog:p.course,hdg:(p.course+4)%360,
-      tws:w.ws*1.12+1.5,twd:(w.wd+8)%360,fcws:w.ws,depth:fromEnd<12?14+fromEnd*2.5:NaN,pres:w.pres-0.8,trend:w.pres-w3.pres,fuel:num("#fuel",3000)-used,burn:burnAt(plan.spd),rpm:1650};}
+      tws:w.ws*1.12+1.5,twd:(w.wd+8)%360,fcws:w.ws,depth:fromEnd<12?14+fromEnd*2.5:NaN,pres:w.pres-0.8,trend:w.pres-w3.pres,fuel:num("#fuel",3000)-used,burn:burnAt(smp.v),rpm:1650};}
   if(live){const now=Date.now(),objs=Object.values(BOAT.seaai).filter(o=>now-o.seen<30000).sort((x,y)=>x.rangeM-y.rangeM);
     b.sea=BOAT.seaaiSeen?{n:objs.length,near:objs[0]?`${objs[0].name} ${f0(objs[0].rangeM)} m`:"watching · clear",alarm:BOAT.seaaiAlarm}:null;}
   else if(OUTSIDE){b.sea=null;}
@@ -1010,9 +1040,13 @@ function render(){
   const canRoute=mode!=="direct"&&(LIVE.fc||!OUTSIDE);
   if(canRoute){routed=getRouted(base,dep,spd,mode,boatStart);if(routed.R)R=routed.R;}
   if(fromBoat&&!(boatStart&&R!==base))startD=alongTrack(R,BOAT.pos.lon,BOAT.pos.lat).d;
-  plan=computePlan(R,dep,spd,interval,startD);
+  const vary=$("#spdMode").value==="vary"&&(LIVE.fc||!OUTSIDE), v0=vary?Math.max(7,Math.min(10,spd)):spd;
+  const prof=vary?bestSpeeds(R,dep,v0,interval,startD):null, varied=!!prof&&prof.some(v=>v!==v0);
+  const pcst=computePlan(R,dep,v0,interval,startD);                 // one speed all the way
+  plan=varied?computePlan(R,dep,v0,interval,startD,prof):pcst;
+  if(vary&&!varied)plan.prof=null;
   if(R!==base)plan.base=base;
-  const pd=R!==base&&!boatStart?computePlan(base,dep,spd,interval,0):null; // the waypoint route, for comparison
+  const pd=R!==base&&!boatStart?computePlan(base,dep,v0,interval,0):null; // the waypoint route, for comparison
   plan.hazards=hazardScan(plan);
   if(document.activeElement!==$("#burn"))$("#burn").value=+burnAt(spd).toFixed(1);
   $("#burnNm").textContent=`· ${(burnAt(spd)/spd).toFixed(1)} L/nm`;
@@ -1051,7 +1085,7 @@ function render(){
     :`<b>${z.z.name}</b> ${f1(z.e)} nm from your track at ${fmt(z.ms)}${z.z.kind==="container"?" (estimated drift position)":""}.`)
     +(z.z.kind==="container"&&isNight(z.ms)?" You pass it at night: keep SEA.AI alarms on and slow down through the area.":"")));
   if(canRoute){const lab={balanced:"balanced",comfort:"most comfortable",fast:"fastest"}[mode];
-    if(pd){const dn=R.total-base.total,dh=plan.dur-pd.dur,du=unc-uncomf(pd),dhold=hold-pd.hourly.filter(x=>x.lv===2).length,bits=[];
+    if(pd){const dn=R.total-base.total,dh=pcst.dur-pd.dur,du=uncomf(pcst)-uncomf(pd),dhold=pcst.hourly.filter(x=>x.lv===2).length-pd.hourly.filter(x=>x.lv===2).length,bits=[];
       bits.push(Math.abs(dn)<1?"the same distance":`${f0(Math.abs(dn))} nm ${dn<0?"shorter":"longer"}`);
       bits.push(Math.abs(dh)<0.5?"about the same time":`${f0(Math.abs(dh))} h ${dh<0?"faster":"slower"}`);
       if(du)bits.push(`${Math.abs(du)} h ${du<0?"fewer":"more"} in uncomfortable seas`);
@@ -1059,8 +1093,19 @@ function render(){
       items.unshift(`<b>Best route (${lab})</b> against your waypoint route (dashed): ${bits.join(", ")}.`);}
     else if(boatStart&&R!==base)items.unshift(`<b>Best route (${lab})</b> from the boat's position.`);
     else items.unshift("Your waypoint route is already the best route in this forecast.");}
+  if(vary){
+    if(varied){const segs=[];for(let k=0;k*interval<plan.dur;k++){const v=prof[Math.min(prof.length-1,k)],e=Math.min(plan.dur,(k+1)*interval);
+        if(segs.length&&segs[segs.length-1].v===v)segs[segs.length-1].e=e;else segs.push({v,e});}
+      const say=segs.map((g,i)=>i===segs.length-1?`${g.v} kn to arrival`:`${g.v} kn until ${fmt(plan.dep+g.e*HOUR)}`).join(", then ");
+      const du=unc-uncomf(pcst),dh=plan.dur-pcst.dur,df=plan.fuel-pcst.fuel,bits=[];
+      if(du)bits.push(`${Math.abs(du)} h ${du<0?"fewer":"more"} in uncomfortable seas`);
+      bits.push(Math.abs(dh)<0.5?"about the same time":`${f0(Math.abs(dh))} h ${dh<0?"faster":"slower"}`);
+      if(Math.abs(df)>=10)bits.push(`${f0(Math.abs(df))} L ${df<0?"less":"more"} fuel`);
+      items.splice(1,0,`<b>Recommended speeds:</b> ${say}. Against holding ${v0} kn: ${bits.join(", ")}.`);}
+    else items.splice(1,0,`Holding ${v0} kn the whole way is already the easiest ride between 7 and 10 kn.`);
+    if(spd!==v0)items.push(`Recommended speeds stay between 7 and 10 kn, so your ${spd} kn setting is treated as ${v0} kn. Choose "Hold one speed" to plan at ${spd} kn.`);}
   if(unc)items.push(`${unc} hours are uncomfortable or rough for the boat. The Leg by leg tab shows where, and Speed &amp; fuel shows other speeds.`);
-  if(!fz.ok)items.push(`Fuel: ${f0(fz.need)} L needed at ${f0(burnAt(spd))} L/h, ${f0(fz.have)} L on board. Keep a 20% reserve, or slow down.`);
+  if(!fz.ok)items.push(`Fuel: ${f0(fz.need)} L needed at ${f0(burnAt(spd))} L/h, ${f0(fz.have)} L on board. Keep a 20% reserve, or slow down.`.replace(`at ${f0(burnAt(spd))} L/h, `,plan.prof?"":`at ${f0(burnAt(spd))} L/h, `));
   if(nodata)items.push(`${nodata} hours fall outside the forecast range.`);
   const noWaves=plan.hourly.filter(x=>fin(x.w.ws)&&!fin(x.w.hs));
   if(LIVE.fc&&noWaves.length)items.push(`The wave forecast does not reach the last ${noWaves.length} hours yet (from ${fmt(plan.dep+noWaves[0].h*HOUR)}). Those sections are judged on wind only until it does.`);
@@ -1075,7 +1120,7 @@ function render(){
   hazRows();srcTable();boatPane(R,startD);drawDynamic();drawTimeline();drawField();updateNow();renderBar();
 }
 function updateNow(){
-  const th=+$("#t").value,d=plan.dAt(th),p=posAt(plan.R,d),ms=plan.dep+th*HOUR,w=wxAt(p.lon,p.lat,ms),lv=level(w),s=sogAt(plan.spd,w,p.course),cf=s.st;
+  const th=+$("#t").value,d=plan.dAt(th),p=posAt(plan.R,d),ms=plan.dep+th*HOUR,w=wxAt(p.lon,p.lat,ms),lv=level(w),s=sogAt(plan.vAt(th),w,p.course),cf=s.st;
   $("#now").innerHTML=`<strong>${fmt(ms)}</strong><span>+${th}h · ${Math.round(d-plan.startD)} nm · ${f1(s.sog)} kn</span><span>${card(w.wd)} ${f0(w.ws)}–${f0(w.gust)} kn</span><span>${f1(w.hs)} m ${douglas(w.hs)[1].toLowerCase()}</span><span>rain ${!fin(w.rain)?"—":w.rain<0.2?"none":w.rain.toFixed(1)+" mm/h"}</span><span class="pill ${fin(w.ws)?LV[lv]:"info"}">${fin(w.ws)?LVT[lv]:"No data"}</span>${cf.cat>=0?`<span class="pill ${CFC[cf.cat]}">${CF[cf.cat]}</span><span>${seaText(cf)}</span>`:""}`;
 }
 function select(i){sel=i;const m=plan.marks[i];$("#t").value=Math.round(m.h);showTab("legs");
@@ -1092,7 +1137,7 @@ function buildGpx(){
   pl.hazards.forEach(x=>{const a=x.a||hazAt(x.z,x.ms);const short=("HAZ "+x.z.name.split(" ")[0]).slice(0,16).toUpperCase();
     wpts.push(`<wpt lat="${a.lat.toFixed(5)}" lon="${a.lon.toFixed(5)}"><name>${xesc(short)}</name><desc>${xesc(x.z.name+". "+x.z.note+(x.z.kind==="container"?" Estimated position at "+fmt(x.ms)+" (UTC+8), radius "+a.r.toFixed(1)+" nm.":"")+" Source: "+x.z.src)}</desc><sym>Danger</sym></wpt>`);});
   pl.marks.forEach(m=>{const nm=(m.arrive?"ETA ":"T+"+String(Math.round(m.h)).padStart(2,"0")+" ")+fmt(m.ms,false).replace(":","");
-    wpts.push(`<wpt lat="${m.p.lat.toFixed(5)}" lon="${m.p.lon.toFixed(5)}"><name>${xesc(nm.slice(0,16))}</name><desc>${xesc(`${fmt(m.ms)} UTC+8 · wind ${card(m.w.wd)} ${f0(m.w.ws)} g${f0(m.w.gust)} kn · waves ${f1(m.w.hs)} m · ${LVT[m.lv]}`)}</desc><sym>Circle</sym></wpt>`);});
+    wpts.push(`<wpt lat="${m.p.lat.toFixed(5)}" lon="${m.p.lon.toFixed(5)}"><name>${xesc(nm.slice(0,16))}</name><desc>${xesc(`${fmt(m.ms)} UTC+8 · wind ${card(m.w.wd)} ${f0(m.w.ws)} g${f0(m.w.gust)} kn · waves ${f1(m.w.hs)} m · ${LVT[m.lv]}${m.arrive?"":` · set ${m.v} kn`}`)}</desc><sym>Circle</sym></wpt>`);});
   const rte=pl.R.wps.map((w,i)=>`<rtept lat="${w[1].toFixed(5)}" lon="${w[0].toFixed(5)}"><name>${xesc((String(i+1).padStart(2,"0")+" "+w[2]).slice(0,16))}</name></rtept>`).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Passage Weather Planner" xmlns="http://www.topografix.com/GPX/1/1">\n${wpts.join("\n")}\n<rte><name>${xesc(pl.R.short)}</name>${rte}</rte>\n</gpx>\n`;
 }
@@ -1130,6 +1175,8 @@ $("#burn").onchange=e=>{ // typing a burn figure writes it into the boat model a
   const row=BM.curve.find(r=>Math.abs(r[0]-sp)<0.01);if(row)row[1]=v;else{BM.curve.push([sp,v]);BM.curve.sort((a,b)=>a[0]-b[0]);}
   store.set("pw.boat",JSON.stringify(BM));sel=-1;render();};
 $("#mode").onchange=e=>{store.set("pw.mode",e.target.value);sel=-1;render();};
+const sm0=store.get("pw.spdMode");if(sm0==="vary"||sm0==="fixed")$("#spdMode").value=sm0;
+$("#spdMode").onchange=e=>{store.set("pw.spdMode",e.target.value);sel=-1;render();};
 ["#dep","#spd","#fuel","#fromBoat"].forEach(id=>$(id).onchange=()=>{sel=-1;render();});
 $("#model").onchange=e=>{LIVE.model=e.target.value;if(LIVE.fc||LIVE.err)loadForecast();};
 document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{interval=+b.dataset.int;
