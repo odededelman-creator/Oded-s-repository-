@@ -216,7 +216,7 @@ table.spd .k{color:var(--muted);font-size:10.5px} .warnc{color:var(--warn)}
       <div class="legend">
         <span>Wind</span><canvas class="ramp" id="ramp" width="110" height="8"></canvas><span>0 · 10 · 20 · 30 · 40+ kn</span>
         <span>→ wind blows this way; longer is stronger</span>
-        <span style="color:var(--wave)">⇢ waves travel this way; longer is higher</span>
+        <span>Waves</span><canvas class="ramp" id="wramp" width="110" height="8"></canvas><span>0 · 1.5 · 3 · 4.5+ m; arrows show where they travel</span>
         <span>▒ rain</span>
         <span><span class="sw" style="background:var(--route)"></span>route</span>
         <span>┄ waypoint route</span>
@@ -781,6 +781,13 @@ function ramp(k,mode){
   let i=1;while(i<stops.length-1&&stops[i][0]<k)i++;const[a,ca]=stops[i-1],[b,cb]=stops[i];const f=Math.max(0,Math.min(1,(k-a)/(b-a)));
   return ca.map((v,j)=>Math.round(v+(cb[j]-v)*f));
 }
+function waveCol(h,mode){ // wave height in metres to a purple scale, kept apart from the wind colours
+  const stops=mode==="night"?[[0,[90,20,8]],[1.5,[150,40,18]],[3,[215,70,35]],[4.5,[255,150,110]]]
+    :mode==="dark"?[[0,[96,78,170]],[1.5,[150,120,245]],[3,[214,180,255]],[4.5,[255,255,255]]]
+    :[[0,[196,176,255]],[1.5,[139,92,246]],[3,[91,33,182]],[4.5,[40,8,84]]];
+  let i=1;while(i<stops.length-1&&stops[i][0]<h)i++;const[a,ca]=stops[i-1],[b,cb]=stops[i],f=Math.max(0,Math.min(1,(h-a)/(b-a)));
+  return ca.map((v,j)=>Math.round(v+(cb[j]-v)*f));
+}
 const themeMode=()=>document.documentElement.dataset.mode==="night"?"night":getComputedStyle(document.documentElement).colorScheme.includes("dark")?"dark":"light";
 function drawField(){
   const cv=$("#field"),box=$("#chart").getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
@@ -809,19 +816,21 @@ function drawField(){
     ctx.beginPath();ctx.moveTo(x2,y2);ctx.lineTo(x2-hl*Math.cos(b-0.45),y2-hl*Math.sin(b-0.45));ctx.lineTo(x2-hl*Math.cos(b+0.45),y2-hl*Math.sin(b+0.45));ctx.closePath();ctx.fill();
   }
   ctx.restore();
-  // Wave arrows (dashed): each points the way the waves travel, longer = higher.
-  const wcol=getComputedStyle(document.documentElement).getPropertyValue("--wave").trim()||"#0A5F80";
-  ctx.save();ctx.strokeStyle=wcol;ctx.globalAlpha=mode==="light"?0.9:0.85;ctx.lineWidth=1.7*dpr;ctx.lineCap="round";
+  // Wave arrows: each points the way the waves travel. Colour and length show wave height.
+  const halo=getComputedStyle(document.documentElement).getPropertyValue("--paper").trim()||"#fff";
+  ctx.save();ctx.lineCap="round";ctx.lineJoin="round";
   for(let y=step;y<Hh;y+=step)for(let x=step;x<W;x+=step){
     const lon=BB.lon0+x/W*(BB.lon1-BB.lon0), lat=BB.lat1-y/Hh*(BB.lat1-BB.lat0);
     const w=wxAt(lon,lat,ms);if(!fin(w.hs)||w.hs<0.2)continue;
     const dir=fin(w.mwd)?w.mwd:(fin(w.wwh)&&fin(w.swell)&&w.wwh<w.swell?w.swd:(fin(w.wwd)?w.wwd:(fin(w.swd)&&!(w.hs>w.swell*1.4)?w.swd:w.wd)));
     if(!fin(dir))continue;
-    const len=(7+Math.min(w.hs,5)*4.5)*dpr, a=(dir+180)*D2R, dx=Math.sin(a)*len/2, dy=-Math.cos(a)*len/2, x2=x+dx, y2=y+dy, b=Math.atan2(dy,dx), hl=Math.min(5*dpr,len*0.4);
-    ctx.setLineDash([3*dpr,3*dpr]);ctx.beginPath();ctx.moveTo(x-dx,y-dy);ctx.lineTo(x2,y2);ctx.stroke();
-    ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x2-hl*Math.cos(b-0.6),y2-hl*Math.sin(b-0.6));ctx.lineTo(x2,y2);ctx.lineTo(x2-hl*Math.cos(b+0.6),y2-hl*Math.sin(b+0.6));ctx.stroke();
+    const len=(7+Math.min(w.hs,5)*4.5)*dpr, a=(dir+180)*D2R, dx=Math.sin(a)*len/2, dy=-Math.cos(a)*len/2, x2=x+dx, y2=y+dy, b=Math.atan2(dy,dx), hl=Math.min(5.5*dpr,len*0.4);
+    const shape=()=>{ctx.beginPath();ctx.moveTo(x-dx,y-dy);ctx.lineTo(x2,y2);ctx.moveTo(x2-hl*Math.cos(b-0.6),y2-hl*Math.sin(b-0.6));ctx.lineTo(x2,y2);ctx.lineTo(x2-hl*Math.cos(b+0.6),y2-hl*Math.sin(b+0.6));};
+    ctx.globalAlpha=0.75;ctx.strokeStyle=halo;ctx.lineWidth=4.2*dpr;shape();ctx.stroke();
+    ctx.globalAlpha=1;ctx.strokeStyle=`rgb(${waveCol(w.hs,mode)})`;ctx.lineWidth=2.2*dpr;shape();ctx.stroke();
   }
   ctx.restore();
+  const wr=$("#wramp").getContext("2d");for(let x=0;x<110;x++){wr.fillStyle=`rgb(${waveCol(x/110*4.5,mode)})`;wr.fillRect(x,0,1,8);}
   const rc=$("#ramp").getContext("2d");for(let x=0;x<110;x++){rc.fillStyle=`rgb(${ramp(x/110*45,mode)})`;rc.fillRect(x,0,1,8);}
 }
 
